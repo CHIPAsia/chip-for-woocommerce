@@ -1,5 +1,8 @@
 == Changelog ==
 
+= 2.2.1 2026-12-02 =
+* Compatibility - Tested up to WooCommerce 11.3, WordPress 7.2 (RC4 verified) and PHP 8.6; no code changes.
+
 = 2.2.0 2026-11-24 =
 * Added - Display Logo now offers "ShopeePay Only" — the ShopeePay logo without CHIP branding — for stores whose checkout only takes ShopeePay.
 * Added - Display Logo now offers "Custom", which shows a logo the merchant uploaded instead of a bundled one. The image is chosen from the WordPress media library on a new Custom Logo Image field — only images already in the store's media library can be used — and it appears on both the classic and the Blocks checkout.
