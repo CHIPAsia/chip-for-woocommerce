@@ -22,3 +22,4 @@ dist/
 # Release workflow temporary files
 diff.txt
 changelog_entry.md
+commits.txt
