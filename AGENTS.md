@@ -22,11 +22,31 @@ phpcs --standard=phpcs.xml .
 phpcs --standard=PHPCompatibilityWP --runtime-set testVersion 7.4 --extensions=php --ignore=vendor,node_modules,assets/js/frontend .
 ```
 
-### Version bump
+### Releasing (done by hand — there is no release workflow)
+`prepare-release.yml` was removed: its AI changelog step needed credentials that are not
+configured and could write an API error into the changelog. Releases are cut manually, in this
+order. Do not tag before the bump PR is merged — `deploy.yml` publishes to WordPress.org SVN the
+moment a `vX.Y.Z` tag is pushed.
+
 ```bash
-./scripts/bump-version.sh X.Y.Z
+# 1. bump (also runs npm run build and stages the changes)
+printf 'Fixed - ...\nAdded - ...\n' > /tmp/changelog-entry.txt
+./scripts/bump-version.sh --yes --changelog-file /tmp/changelog-entry.txt X.Y.Z
+
+# 2. the script drops the bullets in without a version header — add it, newest entry first,
+#    in both files:   = X.Y.Z YYYY-MM-DD =
+$EDITOR changelog.txt readme.txt
+
+# 3. open the release PR, wait for CI, merge
+# 4. tag the merge commit; deploy.yml then publishes to WordPress.org and release-zip.yml
+#    attaches a zip to the GitHub release
+git tag -a vX.Y.Z -m "X.Y.Z — <one line summary>"
+git push origin vX.Y.Z
 ```
-Updates version strings across `chip-for-woocommerce.php`, `readme.txt`, `package.json`, and prepends a changelog entry. It also runs `npm run build` and stages all changes.
+
+`scripts/generate_release_notes.py <diff-file> <tag> [commits-file]` writes a changelog entry from
+a diff and, when `AI_API_KEY`/`AI_API_URL` are set, asks the model first — it falls back to the
+commit subjects on any failure, so it is safe to use for step 1.
 
 ## Architecture
 
