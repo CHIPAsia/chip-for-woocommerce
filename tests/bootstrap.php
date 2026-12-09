@@ -1149,14 +1149,32 @@ if ( ! function_exists( 'wp_get_current_user' ) ) {
 
 if ( ! function_exists( 'get_current_user_id' ) ) {
 	/**
-	 * Stub for get_current_user_id().
+	 * Stub for get_current_user_id(). Defaults to user 7; tests that need
+	 * another viewer set $GLOBALS['__chip_test_current_user_id'].
 	 *
 	 * @return int
 	 */
 	function get_current_user_id() {
-		return 7;
+		return (int) ( $GLOBALS['__chip_test_current_user_id'] ?? 7 );
 	}
 }
+
+if ( ! function_exists( 'wc_clean' ) ) {
+	/**
+	 * Stub for wc_clean().
+	 *
+	 * @param mixed $var Value to clean.
+	 * @return mixed
+	 */
+	function wc_clean( $var ) {
+		if ( is_array( $var ) ) {
+			return array_map( 'wc_clean', $var );
+		}
+
+		return is_scalar( $var ) ? sanitize_text_field( $var ) : $var;
+	}
+}
+
 
 if ( ! class_exists( 'WC_Customer' ) ) {
 	/**
