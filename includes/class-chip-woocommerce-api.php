@@ -315,12 +315,17 @@ class Chip_Woocommerce_API {
 			$log_headers['Authorization'] = 'Bearer [REDACTED]';
 		}
 
+		// The body is a JSON string for API calls. Redact card data, tokens
+		// and client PII before it reaches the debug log.
+		$log_params = is_string( $params ) ? $params : wc_print_r( $params, true );
+		$log_params = $this->redact_sensitive( $log_params );
+
 		$this->log_info(
 			sprintf(
 				'%s `%s`\n%s\n%s',
 				$method,
 				$url,
-				wc_print_r( $params, true ),
+				$log_params,
 				wc_print_r( $log_headers, true )
 			)
 		);
@@ -385,11 +390,32 @@ class Chip_Woocommerce_API {
 			return $text;
 		}
 
-		// Redact cardholder name values (e.g. [cardholder_name] => John Doe).
-		$text = preg_replace( '/(\[cardholder_name\]\s*=>\s*)([^\n]+)/i', '$1[REDACTED]', $text );
+		$sensitive_keys = array(
+			'cardholder_name',
+			'masked_pan',
+			'recurring_token',
+			'card_number',
+			'cvv',
+			'email',
+			'phone',
+			'full_name',
+		);
 
-		// Redact masked PAN values (e.g. [masked_pan] => 411111******1111).
-		$text = preg_replace( '/(\[masked_pan\]\s*=>\s*)([^\n]+)/i', '$1[REDACTED]', $text );
+		foreach ( $sensitive_keys as $key ) {
+			// JSON payloads, e.g. "cardholder_name":"John Doe".
+			$text = preg_replace(
+				'/("' . preg_quote( $key, '/' ) . '"\s*:\s*")[^"]*(")/i',
+				'${1}[REDACTED]${2}',
+				$text
+			);
+
+			// wc_print_r() arrays, e.g. [cardholder_name] => John Doe.
+			$text = preg_replace(
+				'/(\[' . preg_quote( $key, '/' ) . '\]\s*=>\s*)[^\n]+/i',
+				'${1}[REDACTED]',
+				$text
+			);
+		}
 
 		return $text;
 	}
