@@ -106,6 +106,10 @@ class CallbackHandlerTest extends PHPUnit\Framework\TestCase {
 	 * Fresh keypair, order and globals for every test.
 	 */
 	protected function setUp(): void {
+		// This class does not call parent::setUp(), so the filter registry has to be
+		// reset here or one test's filter leaks into the next.
+		$GLOBALS['__chip_test_filters'] = array();
+
 		$this->private_key = openssl_pkey_new(
 			array(
 				'private_key_bits' => 2048,
@@ -319,6 +323,84 @@ class CallbackHandlerTest extends PHPUnit\Framework\TestCase {
 				$this->order->notes,
 				static function ( $note ) {
 					return false !== strpos( $note, 'Paid amount does not match' );
+				}
+			)
+		);
+	}
+
+	/**
+	 * An integration that charges a converted amount and currency can vouch for the
+	 * figures, so a converted order completes instead of going on hold.
+	 */
+	public function test_a_converter_can_vouch_for_a_converted_amount() {
+		$GLOBALS['__chip_test_order_total']    = 100.00;
+		$GLOBALS['__chip_test_order_currency'] = 'USD';
+
+		$seen = array();
+
+		add_filter(
+			'chip_wc_gateway_chip_payment_matches_order_amount',
+			static function ( $check, $payment, $order, $gateway ) use ( &$seen ) {
+				$seen = array(
+					'check_is_error' => is_wp_error( $check ),
+					'total'          => $payment['purchase']['total_override'],
+					'currency'       => $payment['purchase']['currency'],
+					'order_currency' => $order->get_currency(),
+					'gateway'        => $gateway->id,
+				);
+
+				return true;
+			},
+			10,
+			4
+		);
+
+		try {
+			$this->deliver( $this->purchase( 'purchase-own', null, 45000, null, 'MYR' ) );
+			$this->fail( 'The handler did not reach the redirect.' );
+		} catch ( Chip_Test_Redirect_Exception $e ) {
+			$this->assertNotEmpty( $e->url );
+		}
+
+		$this->assertTrue( $seen['check_is_error'] );
+		$this->assertSame( 45000, $seen['total'] );
+		$this->assertSame( 'MYR', $seen['currency'] );
+		$this->assertSame( 'USD', $seen['order_currency'] );
+		$this->assertSame( 'wc_gateway_chip', $seen['gateway'] );
+
+		$this->assertSame( 'processing', $this->order->get_status() );
+		$this->assertSame( 'purchase-own', $this->order->get_transaction_id() );
+	}
+
+	/**
+	 * A converter that cannot vouch for the figures keeps the order on hold, with
+	 * its own message in the note.
+	 */
+	public function test_a_converter_can_keep_the_order_on_hold() {
+		$GLOBALS['__chip_test_order_total']    = 100.00;
+		$GLOBALS['__chip_test_order_currency'] = 'USD';
+
+		add_filter(
+			'chip_wc_gateway_chip_payment_matches_order_amount',
+			static function () {
+				return new WP_Error( 'chip_convert_amount_unknown', 'Converted amount could not be verified.' );
+			},
+			10,
+			4
+		);
+
+		try {
+			$this->deliver( $this->purchase( 'purchase-own', null, 45000, null, 'MYR' ) );
+		} catch ( Chip_Test_Redirect_Exception $e ) {
+			$this->assertNotEmpty( $e->url );
+		}
+
+		$this->assertSame( 'on-hold', $this->order->get_status() );
+		$this->assertNotEmpty(
+			array_filter(
+				$this->order->notes,
+				static function ( $note ) {
+					return false !== strpos( $note, 'Converted amount could not be verified.' );
 				}
 			)
 		);

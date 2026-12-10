@@ -1353,6 +1353,25 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		if ( ! $this->order_contains_pre_order( $order ) ) {
 			$check = $this->payment_matches_order_amount( $payment, $order );
 
+			/**
+			 * Filter whether a paid purchase matches the order it is completing.
+			 *
+			 * An integration that changes the amount or the currency of a purchase
+			 * (a currency converter, for example) sends figures the order does not
+			 * carry, so the comparison above fails for every order it converts. That
+			 * integration can vouch for the figures here, against what it recorded
+			 * when it created the purchase, instead of the order going on hold.
+			 *
+			 * Return true to complete the order, or a WP_Error to keep the order on
+			 * hold with that message.
+			 *
+			 * @param true|WP_Error            $check   Result of the amount comparison.
+			 * @param array                    $payment Decoded purchase payload.
+			 * @param WC_Order                 $order   Order about to be completed.
+			 * @param Chip_Woocommerce_Gateway $gateway Gateway instance.
+			 */
+			$check = apply_filters( 'chip_' . $this->id . '_payment_matches_order_amount', $check, $payment, $order, $this );
+
 			if ( is_wp_error( $check ) ) {
 				$this->hold_for_amount_mismatch( $order, $payment, $check );
 				return false;
