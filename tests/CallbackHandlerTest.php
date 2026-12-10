@@ -146,7 +146,10 @@ class CallbackHandlerTest extends PHPUnit\Framework\TestCase {
 			$GLOBALS['__chip_test_is_pre_order'],
 			$GLOBALS['__chip_test_pre_order_needs_token'],
 			$GLOBALS['__chip_test_session_data'],
+			$GLOBALS['__chip_test_session_get'],
 			$GLOBALS['__chip_test_chosen_payment_method'],
+			$GLOBALS['__chip_test_is_user_logged_in'],
+			$GLOBALS['__chip_test_current_user_id'],
 			$GLOBALS['__chip_test_order_total'],
 			$GLOBALS['__chip_test_order_currency']
 		);
@@ -451,6 +454,9 @@ class CallbackHandlerTest extends PHPUnit\Framework\TestCase {
 
 		$GLOBALS['__chip_test_api']                   = $api;
 		$GLOBALS['__chip_test_chosen_payment_method'] = 'purchase-own';
+		// The browser returning from the payment page still owns the order
+		// through the checkout session.
+		$GLOBALS['__chip_test_session_get']['order_awaiting_payment'] = self::ORDER_ID;
 
 		try {
 			$this->deliver( $this->purchase( 'purchase-own' ), false );
@@ -460,6 +466,27 @@ class CallbackHandlerTest extends PHPUnit\Framework\TestCase {
 		}
 
 		$this->assertSame( 'processing', $this->order->get_status() );
+	}
+
+	/**
+	 * An unsigned callback without proof of ownership is refused before any
+	 * state change and never receives the keyed order URL.
+	 */
+	public function test_unsigned_callback_without_ownership_is_rejected() {
+		$api          = new Chip_Test_Callback_API();
+		$api->payment = $this->purchase( 'purchase-own' );
+
+		$GLOBALS['__chip_test_api'] = $api;
+
+		try {
+			$this->deliver( $this->purchase( 'purchase-own' ), false );
+			$this->fail( 'The handler accepted an unsigned callback without ownership.' );
+		} catch ( Chip_Test_WpDie_Exception $e ) {
+			$this->assertSame( 403, $e->die_args['response'] );
+		}
+
+		$this->assertSame( 'pending', $this->order->get_status() );
+		$this->assertSame( '', $this->order->get_transaction_id() );
 	}
 
 	/**

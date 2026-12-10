@@ -743,6 +743,9 @@ if ( ! function_exists( 'WC' ) ) {
 	if ( ! class_exists( 'Chip_Test_Session' ) ) {
 		class Chip_Test_Session {
 			public function get( $key, $default = null ) {
+				if ( isset( $GLOBALS['__chip_test_session_get'][ $key ] ) ) {
+					return $GLOBALS['__chip_test_session_get'][ $key ];
+				}
 				return $GLOBALS['__chip_test_chosen_payment_method'] ?? $default;
 			}
 
@@ -1163,7 +1166,7 @@ if ( ! function_exists( 'is_user_logged_in' ) ) {
 	 * @return bool
 	 */
 	function is_user_logged_in() {
-		return false;
+		return $GLOBALS['__chip_test_is_user_logged_in'] ?? false;
 	}
 }
 

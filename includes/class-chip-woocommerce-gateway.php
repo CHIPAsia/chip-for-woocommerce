@@ -979,6 +979,19 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			wp_die( esc_html__( 'Order not found', 'chip-for-woocommerce' ) );
 		}
 
+		// An unsigned callback is the customer's browser returning from the
+		// payment page. It changes order state and redirects to the keyed
+		// order-received URL, so the caller must prove it owns the order.
+		// Signed callbacks come from the gateway and are exempt.
+		if ( ! $this->callback_request_owns_order( $order ) ) {
+			$this->release_lock( $order_id );
+			wp_die(
+				esc_html__( 'You are not allowed to view this order.', 'chip-for-woocommerce' ),
+				esc_html__( 'Forbidden', 'chip-for-woocommerce' ),
+				array( 'response' => 403 )
+			);
+		}
+
 		$this->log_order_info( 'received success callback', $order );
 
 		// Use the order's payment method to get the correct meta key (handles legacy callbacks).
@@ -1115,7 +1128,10 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 
 			$this->log_order_info( 'payment on hold, awaiting capture. Purchase ID: ' . $payment['id'], $order );
 		} elseif ( ! $order->is_paid() ) {
-			if ( $order->has_status( 'pending' ) ) {
+			// A purchase that is still due or pending can still be paid. Only a
+			// final gateway status fails the order, so a replayed or premature
+			// callback cannot cancel a customer's pending payment.
+			if ( $order->has_status( 'pending' ) && $this->callback_status_fails_order( $payment['status'] ) ) {
 				$order->update_status( 'failed' );
 			}
 			$this->log_order_info( 'payment not successful. Purchase ID: ' . $payment['id'], $order );
@@ -1150,6 +1166,52 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		wp_safe_redirect( $redirect_url );
 
 		exit;
+	}
+
+	/**
+	 * Whether the current request is allowed to act on this order's callback.
+	 *
+	 * Signed callbacks come from the gateway. An unsigned request is the
+	 * customer's browser returning from the payment page; it must prove it owns
+	 * the order before the handler changes state or returns the keyed
+	 * order-received URL.
+	 *
+	 * @param WC_Order $order Order.
+	 * @return bool
+	 */
+	protected function callback_request_owns_order( $order ) {
+		if ( isset( $_SERVER['HTTP_X_SIGNATURE'] ) ) {
+			return true;
+		}
+
+		if ( is_user_logged_in() && (int) get_current_user_id() === (int) $order->get_user_id() ) {
+			return true;
+		}
+
+		if ( function_exists( 'WC' ) && WC()->session ) {
+			$awaiting = absint( WC()->session->get( 'order_awaiting_payment' ) );
+			if ( $awaiting > 0 && $awaiting === (int) $order->get_id() ) {
+				return true;
+			}
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Callback from the payment gateway; the key is the customer's proof of ownership.
+		$key = isset( $_GET['key'] ) ? sanitize_text_field( wp_unslash( $_GET['key'] ) ) : '';
+		if ( '' !== $key && hash_equals( (string) $order->get_order_key(), $key ) ) {
+			return true;
+		}
+
+		return false;
+	}
+
+	/**
+	 * Whether a non-paid gateway status ends the order.
+	 *
+	 * @param string $status Gateway payment status.
+	 * @return bool
+	 */
+	protected function callback_status_fails_order( $status ) {
+		return in_array( strtolower( (string) $status ), array( 'expired', 'cancelled', 'failed' ), true );
 	}
 
 	/**
@@ -2830,7 +2892,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 
 			$charge_payment = $chip->charge_payment( $payment['id'], array( 'recurring_token' => $token->get_token() ) );
 			/* translators: %1$s: Payment token ID */
-			$order->add_order_note( sprintf( __( 'Token ID: %1$s', 'chip-for-woocommerce' ), $token->get_token() ) );
+			$order->add_order_note( sprintf( __( 'Token ID: %1$s', 'chip-for-woocommerce' ), $this->mask_payment_token( $token->get_token() ) ) );
 
 			$get_payment            = $chip->get_payment( $payment['id'] );
 			$payment_requery_status = $get_payment['status'];
@@ -3298,7 +3360,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		}
 
 		/* translators: %1$s: Payment token ID */
-		$renewal_order->add_order_note( sprintf( __( 'Token ID: %1$s', 'chip-for-woocommerce' ), $token->get_token() ) );
+		$renewal_order->add_order_note( sprintf( __( 'Token ID: %1$s', 'chip-for-woocommerce' ), $this->mask_payment_token( $token->get_token() ) ) );
 
 		$this->release_lock( $renewal_order_id );
 	}
@@ -3374,6 +3436,26 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		}
 
 		return $is_pgsql;
+	}
+
+	/**
+	 * Mask a reusable payment token before writing it to an order note.
+	 *
+	 * Order notes are readable by roles that should not receive a token that
+	 * can be charged again.
+	 *
+	 * @param string $token Token value.
+	 * @return string
+	 */
+	protected function mask_payment_token( $token ) {
+		$token  = (string) $token;
+		$length = strlen( $token );
+
+		if ( $length <= 4 ) {
+			return '****';
+		}
+
+		return str_repeat( '*', $length - 4 ) . substr( $token, -4 );
 	}
 
 	/**
@@ -5735,7 +5817,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		}
 
 		/* translators: %1$s: Token ID */
-		$order->add_order_note( sprintf( __( 'Token ID: %1$s', 'chip-for-woocommerce' ), $token->get_token() ) );
+		$order->add_order_note( sprintf( __( 'Token ID: %1$s', 'chip-for-woocommerce' ), $this->mask_payment_token( $token->get_token() ) ) );
 
 		$this->release_lock( $order->get_id() );
 	}
