@@ -14,7 +14,7 @@ const defaultLabel = __("Atome", "chip-for-woocommerce");
 const label = decodeEntities(settings.title) || defaultLabel;
 
 const Content = () => {
-  const description = decodeEntities(settings.description || "");
+  const description = settings.description || "";
   return <div dangerouslySetInnerHTML={{ __html: description }} />;
 };
 
