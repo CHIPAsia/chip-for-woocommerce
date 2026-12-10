@@ -82,6 +82,10 @@ class Chip_Woocommerce_Admin_Token {
 			return;
 		}
 
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+			return;
+		}
+
 		add_meta_box(
 			'chip-subscription-token',
 			__( 'CHIP Saved Card', 'chip-for-woocommerce' ),
@@ -170,7 +174,11 @@ class Chip_Woocommerce_Admin_Token {
 			return;
 		}
 
-		if ( ! current_user_can( 'edit_shop_orders' ) ) {
+		// Changing a subscription's saved card is a payment-method change, not
+		// an order edit. Require the same capability that gates the payment
+		// configuration screen so a role that can only edit orders cannot
+		// switch another customer's card.
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
 			return;
 		}
 

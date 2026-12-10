@@ -226,6 +226,21 @@ class Chip_Woocommerce_Gateway_Blocks_Support extends AbstractPaymentMethodType 
 	}
 
 	/**
+	 * Sanitize the checkout description before the client renders it as HTML.
+	 *
+	 * The Blocks component injects the description with dangerouslySetInnerHTML.
+	 * Decode entities first so a stored "&lt;img ...&gt;" is treated as markup
+	 * here and stripped by wp_kses_post, instead of being decoded in the browser
+	 * after the sanitizer has already run.
+	 *
+	 * @param string $description Raw description.
+	 * @return string
+	 */
+	public static function sanitize_description( $description ) {
+		return wp_kses_post( html_entity_decode( (string) $description, ENT_QUOTES, 'UTF-8' ) );
+	}
+
+	/**
 	 * Get payment method data.
 	 *
 	 * Data returned here is passed to the JavaScript client side via getSetting().
@@ -308,7 +323,7 @@ class Chip_Woocommerce_Gateway_Blocks_Support extends AbstractPaymentMethodType 
 
 		$payment_method_data = array(
 			'title'                => $this->get_setting( 'title' ),
-			'description'          => wp_kses_post( $this->get_setting( 'description' ) ),
+			'description'          => self::sanitize_description( $this->get_setting( 'description' ) ),
 			'supports'             => array_filter( $this->gateway->supports, array( $this->gateway, 'supports' ) ),
 			'method_name'          => $this->name,
 			'saved_option'         => $this->gateway->supports( 'tokenization' ),

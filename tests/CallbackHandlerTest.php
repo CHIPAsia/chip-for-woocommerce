@@ -146,7 +146,10 @@ class CallbackHandlerTest extends PHPUnit\Framework\TestCase {
 			$GLOBALS['__chip_test_is_pre_order'],
 			$GLOBALS['__chip_test_pre_order_needs_token'],
 			$GLOBALS['__chip_test_session_data'],
+			$GLOBALS['__chip_test_session_get'],
 			$GLOBALS['__chip_test_chosen_payment_method'],
+			$GLOBALS['__chip_test_is_user_logged_in'],
+			$GLOBALS['__chip_test_current_user_id'],
 			$GLOBALS['__chip_test_order_total'],
 			$GLOBALS['__chip_test_order_currency']
 		);
@@ -451,6 +454,9 @@ class CallbackHandlerTest extends PHPUnit\Framework\TestCase {
 
 		$GLOBALS['__chip_test_api']                   = $api;
 		$GLOBALS['__chip_test_chosen_payment_method'] = 'purchase-own';
+		// The browser returning from the payment page still owns the order
+		// through the checkout session.
+		$GLOBALS['__chip_test_session_get']['order_awaiting_payment'] = self::ORDER_ID;
 
 		try {
 			$this->deliver( $this->purchase( 'purchase-own' ), false );
@@ -460,6 +466,52 @@ class CallbackHandlerTest extends PHPUnit\Framework\TestCase {
 		}
 
 		$this->assertSame( 'processing', $this->order->get_status() );
+	}
+
+	/**
+	 * An unsigned return without the session or order key is redirected to
+	 * the shop and changes nothing.
+	 */
+	public function test_unsigned_callback_without_ownership_is_rejected() {
+		$api          = new Chip_Test_Callback_API();
+		$api->payment = $this->purchase( 'purchase-own' );
+
+		$GLOBALS['__chip_test_api'] = $api;
+
+		try {
+			$this->deliver( $this->purchase( 'purchase-own' ), false );
+			$this->fail( 'The handler accepted an unsigned callback without ownership.' );
+		} catch ( Chip_Test_Redirect_Exception $e ) {
+			$this->assertSame( 'http://example.com/shop/', $e->url );
+		}
+
+		$this->assertSame( 'pending', $this->order->get_status() );
+		$this->assertSame( '', $this->order->get_transaction_id() );
+		$this->assertNotEmpty( $GLOBALS['__chip_test_notices'] );
+	}
+
+	/**
+	 * A still-unpaid return goes back to the order-pay page, not the
+	 * "thank you" page.
+	 */
+	public function test_unpaid_return_redirects_to_the_pay_page() {
+		$payment           = $this->purchase( 'purchase-own' );
+		$payment['status'] = 'due';
+
+		$api          = new Chip_Test_Callback_API();
+		$api->payment = $payment;
+
+		$GLOBALS['__chip_test_api']                   = $api;
+		$GLOBALS['__chip_test_session_get']['order_awaiting_payment'] = self::ORDER_ID;
+
+		try {
+			$this->deliver( $payment, false );
+			$this->fail( 'The handler did not redirect.' );
+		} catch ( Chip_Test_Redirect_Exception $e ) {
+			$this->assertStringContainsString( '/order-pay/', $e->url );
+		}
+
+		$this->assertSame( 'pending', $this->order->get_status() );
 	}
 
 	/**
