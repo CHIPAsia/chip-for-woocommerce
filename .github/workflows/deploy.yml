@@ -30,6 +30,30 @@ jobs:
         with:
           node-version: '^24.11.0'
 
+      - name: Verify the tag matches the plugin version
+        if: github.event_name == 'push'
+        run: |
+          # The tag decides the version published to WordPress.org, so refuse to
+          # build when it disagrees with any of the four version locations.
+          TAG="${GITHUB_REF#refs/tags/v}"
+          HEADER=$(grep -m1 '^ \* Version:' chip-for-woocommerce.php | awk '{print $3}')
+          MODULE=$(grep -m1 "define( 'CHIP_WOOCOMMERCE_MODULE_VERSION'" chip-for-woocommerce.php | sed -E "s/.*'v?([0-9]+\.[0-9]+\.[0-9]+)'.*/\1/")
+          STABLE=$(grep -m1 '^Stable tag:' readme.txt | awk '{print $3}')
+          PACKAGE=$(grep -m1 '"version"' package.json | sed -E 's/.*"version": *"([^"]+)".*/\1/')
+
+          echo "tag=$TAG header=$HEADER module=$MODULE stable=$STABLE package=$PACKAGE"
+
+          for pair in "plugin header:$HEADER" "module constant:$MODULE" "Stable tag:$STABLE" "package.json:$PACKAGE"; do
+            NAME="${pair%%:*}"
+            VALUE="${pair#*:}"
+            if [ "$VALUE" != "$TAG" ]; then
+              echo "::error title=Version mismatch::$NAME says '$VALUE' but the tag is 'v$TAG'. Refusing to publish."
+              exit 1
+            fi
+          done
+
+          echo "✅ Tag v$TAG matches all four version locations"
+
       - name: Install dependencies and build
         run: |
           npm install

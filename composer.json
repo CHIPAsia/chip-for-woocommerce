@@ -1,4 +1,5 @@
 {
+    "license": "GPL-3.0-or-later",
     "require-dev": {
         "phpunit/phpunit": "^9.6",
         "squizlabs/php_codesniffer": "*",

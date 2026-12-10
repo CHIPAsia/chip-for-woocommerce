@@ -1,5 +1,12 @@
 == Changelog ==
 
+= 2.2.3 2026-12-10 =
+* Fixed - Saved card selection in the subscription change payment method form is now validated against the subscription's customer.
+* Fixed - A payment callback is now matched to the order it completes: only that order's own purchase, or one of its earlier payment attempts, is accepted, and the paid amount and currency are checked before the order is completed.
+* Fixed - Starting a payment method change for a subscription now requires permission to change that subscription.
+* Fixed - A refund that the payment gateway does not confirm is now reported as failed in WooCommerce instead of being recorded as completed.
+* Added - The chip_<gateway id>_payment_matches_order_amount filter lets an integration that changes the amount or currency of a purchase, such as a currency converter, confirm the figures it sent, so those orders are completed instead of being left on hold.
+
 = 2.2.2 2026-12-10 =
 * Fixed - Saved card selection in the subscription change payment method form is now validated against the subscription's customer.
 
