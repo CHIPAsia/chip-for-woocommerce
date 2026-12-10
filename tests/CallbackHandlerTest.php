@@ -481,6 +481,29 @@ class CallbackHandlerTest extends PHPUnit\Framework\TestCase {
 	}
 
 	/**
+	 * A fresh authorization clears the expired-hold marker even when the order is
+	 * already on-hold, so a re-authorized order stops reading as expired.
+	 *
+	 * @return void
+	 */
+	public function test_a_fresh_hold_clears_the_expired_marker() {
+		$this->order->update_meta_data( '_chip_hold_expired', 'yes' );
+		$this->order->update_status( 'on-hold' );
+
+		$payment           = $this->purchase( 'purchase-own' );
+		$payment['status'] = 'hold';
+
+		try {
+			$this->deliver( $payment );
+			$this->fail( 'The handler did not reach the redirect.' );
+		} catch ( Chip_Test_Redirect_Exception $e ) {
+			$this->assertNotEmpty( $e->url );
+		}
+
+		$this->assertSame( '', $this->order->get_meta( '_chip_hold_expired' ) );
+	}
+
+	/**
 	 * The scheduled status re-check must not bypass the amount check.
 	 */
 	public function test_status_recheck_does_not_complete_an_amount_mismatch() {

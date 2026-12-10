@@ -38,9 +38,10 @@ class ShopeeGroupTest extends GatewayTestCase {
 
 	/**
 	 * When the resolver has not populated resolved_shopee_group, build_razer_url()
-	 * falls back to razer_shopeepay (the legacy fallback member of the group).
+	 * prefers the modern shopee_pay identifier. The legacy razer_shopeepay is
+	 * only chosen by the resolver when the brand does not expose shopee_pay.
 	 */
-	public function test_razer_url_falls_back_to_razer_shopeepay_when_not_resolved() {
+	public function test_razer_url_falls_back_to_shopee_pay_when_not_resolved() {
 		$gateway = $this->newGateway( array(
 			'payment_method_whitelist' => array( 'shopee_pay' ),
 			'resolved_shopee_group'    => array(),
@@ -48,7 +49,7 @@ class ShopeeGroupTest extends GatewayTestCase {
 
 		$url = $this->callGatewayMethod( $gateway, 'build_razer_url', array( 'https://example.com/pay', 'ShopeePay' ) );
 
-		$this->assertSame( 'https://example.com/pay?preferred=razer_shopeepay&razer_bank_code=ShopeePay', $url );
+		$this->assertSame( 'https://example.com/pay?preferred=shopee_pay&razer_bank_code=ShopeePay', $url );
 	}
 
 	/**

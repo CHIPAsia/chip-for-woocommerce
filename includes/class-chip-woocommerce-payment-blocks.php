@@ -384,12 +384,29 @@ class Chip_Woocommerce_Payment_Blocks {
 			return new WP_Error( 'chip_block_methods', __( 'Select at least one payment method.', 'chip-for-woocommerce' ) );
 		}
 
+		// Write the settings row first, then register the block. The registry
+		// entry is what makes the block exist; creating it before its settings
+		// would leave a block with an empty whitelist (which CHIP reads as
+		// "allow every method") if the second write failed. If registration
+		// still fails, remove the settings row so no orphan is left behind.
+		update_option( self::settings_key( $id ), $settings );
+
+		$stored_settings = self::get_block_settings( $id );
+		if ( empty( $stored_settings['payment_method_whitelist'] ) ) {
+			delete_option( self::settings_key( $id ) );
+			return new WP_Error( 'chip_block_settings', __( 'The payment block settings could not be saved.', 'chip-for-woocommerce' ) );
+		}
+
 		$blocks[] = array(
 			'id'     => $id,
 			'family' => $family,
 		);
 		self::save_blocks( $blocks );
-		update_option( self::settings_key( $id ), $settings );
+
+		if ( null === self::get_block( $id ) ) {
+			delete_option( self::settings_key( $id ) );
+			return new WP_Error( 'chip_block_registry', __( 'The payment block could not be registered.', 'chip-for-woocommerce' ) );
+		}
 
 		return $id;
 	}

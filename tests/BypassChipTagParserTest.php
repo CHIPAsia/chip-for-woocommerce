@@ -147,14 +147,16 @@ class BypassChipTagParserTest extends GatewayTestCase {
 		$this->assertSame( 'https://example.com/checkout?preferred=dnqr', $result );
 	}
 
-	public function test_dnqr_tag_redirects_in_mixed_whitelist_without_resolved_group() {
-		// No resolved_dnqr_group set: fall back to 'dnqr'.
+	public function test_dnqr_tag_without_resolved_group_leaves_url_untouched() {
+		// No resolver result means we cannot know whether the brand exposes
+		// 'dnqr' or only the legacy 'duitnow_qr'. Naming the wrong one sends
+		// the payer to a method that does not exist, so no hint is appended.
 		$gateway = $this->newGateway( array(
 			'bypass_chip'              => 'yes',
 			'payment_method_whitelist' => array( 'fpx', 'duitnow_qr', 'razer_grabpay' ),
 		) );
 		$result = $this->callBypass( $gateway, 'dnqr' );
-		$this->assertSame( 'https://example.com/checkout?preferred=dnqr', $result );
+		$this->assertSame( 'https://example.com/checkout', $result );
 	}
 
 	/**

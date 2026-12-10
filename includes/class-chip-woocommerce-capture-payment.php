@@ -50,7 +50,9 @@ class Chip_Woocommerce_Capture_Payment {
 	 */
 	public function add_actions() {
 		add_action( 'woocommerce_order_item_add_action_buttons', array( $this, 'add_capture_button' ) );
+		add_action( 'woocommerce_order_item_add_action_buttons', array( $this, 'add_accept_mismatch_button' ) );
 		add_action( 'wp_ajax_chip_capture_payment', array( $this, 'ajax_capture_payment' ) );
+		add_action( 'wp_ajax_chip_accept_mismatch_payment', array( $this, 'ajax_accept_mismatch_payment' ) );
 		add_action( 'woocommerce_order_status_changed', array( $this, 'maybe_auto_capture_on_status_change' ), 10, 4 );
 	}
 
@@ -111,12 +113,24 @@ class Chip_Woocommerce_Capture_Payment {
 		$result = $chip->capture_payment( $purchase_id, array( 'amount' => $amount_in_cents ) );
 
 		if ( is_array( $result ) && isset( $result['id'] ) && 'paid' === $result['status'] ) {
-			// Mark order as no longer voidable/capturable.
+			// Mark the order as captured before completing it. The status
+			// change below re-enters this hook, so leaving the flag at 'yes'
+			// would capture twice. The money has already moved at this point:
+			// never restore the flag if completion fails, or a retry would
+			// capture again.
 			$order->update_meta_data( '_chip_can_void', 'no' );
 			$order->save();
 
 			// Use gateway's payment_complete method.
-			$gateway->payment_complete( $order, $result );
+			try {
+				$gateway->payment_complete( $order, $result );
+			} catch ( \Throwable $e ) {
+				$gateway->api()->log_error( 'auto-capture completion failed: ' . get_class( $e ) . ': ' . $e->getMessage() . ' Purchase ID: ' . $purchase_id );
+				/* translators: 1: error message, 2: Purchase ID */
+				$order->add_order_note( sprintf( __( 'Payment auto-captured at the gateway, but the order could not be marked paid: %1$s. Set the order status manually. Purchase ID: %2$s.', 'chip-for-woocommerce' ), $e->getMessage(), $purchase_id ) );
+				$order->save();
+				return;
+			}
 
 			/* translators: %s: Purchase ID */
 			$order->add_order_note( sprintf( __( 'Payment auto-captured on status change. Purchase ID: %s.', 'chip-for-woocommerce' ), $purchase_id ) );
@@ -157,6 +171,10 @@ class Chip_Woocommerce_Capture_Payment {
 	 * @return bool True if expired, false otherwise.
 	 */
 	private function is_hold_expired( $order ) {
+		if ( 'yes' === (string) $order->get_meta( '_chip_hold_expired' ) ) {
+			return true;
+		}
+
 		$hold_timestamp = $order->get_meta( '_chip_hold_timestamp' );
 
 		if ( empty( $hold_timestamp ) ) {
@@ -193,6 +211,7 @@ class Chip_Woocommerce_Capture_Payment {
 			<button type="button" class="button chip-capture-payment chip-capture-expired" disabled title="<?php esc_attr_e( 'Authorization expired after 30 days', 'chip-for-woocommerce' ); ?>">
 				<?php esc_html_e( 'Capture Expired', 'chip-for-woocommerce' ); ?>
 			</button>
+			<p class="description"><?php esc_html_e( 'The authorization is older than 30 days and can no longer be captured. Ask the customer to pay again.', 'chip-for-woocommerce' ); ?></p>
 			<?php
 			return;
 		}
@@ -242,6 +261,124 @@ class Chip_Woocommerce_Capture_Payment {
 			} );
 		</script>
 		<?php
+	}
+
+	/**
+	 * Add an "Accept received amount" button for an amount-mismatch hold.
+	 *
+	 * The payment is already captured at the gateway; without this action the
+	 * order stayed on hold with no button that could complete it.
+	 *
+	 * @param WC_Order $order Order object.
+	 * @return void
+	 */
+	public function add_accept_mismatch_button( $order ) {
+		if ( ! $this->is_chip_order( $order ) ) {
+			return;
+		}
+
+		$mismatch_purchase_id = (string) $order->get_meta( '_chip_amount_mismatch_purchase' );
+
+		if ( '' === $mismatch_purchase_id ) {
+			return;
+		}
+
+		$order_id = $order->get_id();
+		?>
+		<button type="button" class="button chip-accept-mismatch-payment" data-order-id="<?php echo esc_attr( $order_id ); ?>">
+			<?php esc_html_e( 'Accept Received Amount', 'chip-for-woocommerce' ); ?>
+		</button>
+		<script type="text/javascript">
+			jQuery( function( $ ) {
+				$( '.chip-accept-mismatch-payment' ).on( 'click', function( e ) {
+					e.preventDefault();
+					var orderId = $( this ).data( 'order-id' );
+					var confirmMessage = '<?php echo esc_js( __( 'The gateway has already captured this payment. Mark the order as paid with the received amount? If the amount should not be accepted, refund it instead.', 'chip-for-woocommerce' ) ); ?>';
+
+					if ( ! confirm( confirmMessage ) ) {
+						return;
+					}
+
+					var $button = $( this );
+					$button.prop( 'disabled', true ).text( '<?php echo esc_js( __( 'Processing...', 'chip-for-woocommerce' ) ); ?>' );
+
+					$.ajax( {
+						url: ajaxurl,
+						type: 'POST',
+						data: {
+							action: 'chip_accept_mismatch_payment',
+							order_id: orderId,
+							security: '<?php echo esc_js( wp_create_nonce( 'chip_accept_mismatch_payment_' . $order_id ) ); ?>'
+						},
+						success: function( response ) {
+							if ( response.success ) {
+								alert( response.data.message );
+								location.reload();
+							} else {
+								alert( response.data.message );
+								$button.prop( 'disabled', false ).text( '<?php echo esc_js( __( 'Accept Received Amount', 'chip-for-woocommerce' ) ); ?>' );
+							}
+						},
+						error: function() {
+							alert( '<?php echo esc_js( __( 'An error occurred. Please try again.', 'chip-for-woocommerce' ) ); ?>' );
+							$button.prop( 'disabled', false ).text( '<?php echo esc_js( __( 'Accept Received Amount', 'chip-for-woocommerce' ) ); ?>' );
+						}
+					} );
+				} );
+			} );
+		</script>
+		<?php
+	}
+
+	/**
+	 * Handle the "Accept received amount" AJAX request.
+	 *
+	 * @return void
+	 */
+	public function ajax_accept_mismatch_payment() {
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Nonce is verified below.
+		$order_id = isset( $_POST['order_id'] ) ? absint( $_POST['order_id'] ) : 0;
+
+		if ( ! $order_id ) {
+			wp_send_json_error( array( 'message' => __( 'Invalid order ID.', 'chip-for-woocommerce' ) ) );
+		}
+
+		// Verify nonce.
+		if ( ! isset( $_POST['security'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['security'] ) ), 'chip_accept_mismatch_payment_' . $order_id ) ) {
+			wp_send_json_error( array( 'message' => __( 'Security check failed.', 'chip-for-woocommerce' ) ) );
+		}
+
+		// This marks an order paid for an amount the customer was not charged, so it
+		// needs the capability that manages the store, not only order editing.
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+			wp_send_json_error( array( 'message' => __( 'You do not have permission to perform this action.', 'chip-for-woocommerce' ) ) );
+		}
+
+		$order = wc_get_order( $order_id );
+
+		if ( ! $order ) {
+			wp_send_json_error( array( 'message' => __( 'Order not found.', 'chip-for-woocommerce' ) ) );
+		}
+
+		$payment_method = $order->get_payment_method();
+
+		if ( ! Chip_Woocommerce_Payment_Blocks::is_chip_gateway_id( $payment_method ) ) {
+			wp_send_json_error( array( 'message' => __( 'This order does not use CHIP payment gateway.', 'chip-for-woocommerce' ) ) );
+		}
+
+		$gateway = Chip_Woocommerce::get_chip_gateway_class( $payment_method );
+
+		if ( ! $gateway ) {
+			wp_send_json_error( array( 'message' => __( 'Payment gateway not found.', 'chip-for-woocommerce' ) ) );
+		}
+
+		$result = $gateway->accept_amount_mismatch( $order );
+
+		if ( is_wp_error( $result ) ) {
+			wp_send_json_error( array( 'message' => $result->get_error_message() ) );
+		}
+
+		wp_send_json_success( array( 'message' => __( 'The received amount has been accepted and the order is now paid.', 'chip-for-woocommerce' ) ) );
 	}
 
 	/**
@@ -314,18 +451,40 @@ class Chip_Woocommerce_Capture_Payment {
 		$result = $chip->capture_payment( $purchase_id, array( 'amount' => $amount_in_cents ) );
 
 		if ( is_array( $result ) && isset( $result['id'] ) && 'paid' === $result['status'] ) {
-			// Mark order as no longer voidable/capturable.
+			// Mark the order as captured before completing it. The status
+			// change below re-enters this hook, so leaving the flag at 'yes'
+			// would capture twice. The money has already moved at this point:
+			// never restore the flag if completion fails, or a retry would
+			// capture again.
 			$order->update_meta_data( '_chip_can_void', 'no' );
 			$order->save();
 
+			$order_marked_paid = true;
+
 			// Use gateway's payment_complete method to ensure all logic is applied (including test mode note).
-			$gateway->payment_complete( $order, $result );
+			try {
+				$gateway->payment_complete( $order, $result );
+			} catch ( \Throwable $e ) {
+				$order_marked_paid = false;
+				$gateway->api()->log_error( 'capture completion failed: ' . get_class( $e ) . ': ' . $e->getMessage() . ' Purchase ID: ' . $purchase_id );
+				/* translators: 1: error message, 2: Purchase ID */
+				$order->add_order_note( sprintf( __( 'Payment captured at the gateway, but the order could not be marked paid: %1$s. Set the order status manually. Purchase ID: %2$s.', 'chip-for-woocommerce' ), $e->getMessage(), $purchase_id ) );
+				$order->save();
+			}
 
-			/* translators: %s: Purchase ID */
-			$order->add_order_note( sprintf( __( 'Payment captured manually by admin. Purchase ID: %s.', 'chip-for-woocommerce' ), $purchase_id ) );
-			$order->save();
+			if ( $order_marked_paid ) {
+				/* translators: %s: Purchase ID */
+				$order->add_order_note( sprintf( __( 'Payment captured manually by admin. Purchase ID: %s.', 'chip-for-woocommerce' ), $purchase_id ) );
+				$order->save();
+			}
 
-			wp_send_json_success( array( 'message' => __( 'Payment has been captured successfully.', 'chip-for-woocommerce' ) ) );
+			wp_send_json_success(
+				array(
+					'message' => $order_marked_paid
+						? __( 'Payment has been captured successfully.', 'chip-for-woocommerce' )
+						: __( 'Payment captured, but the order could not be marked paid. Set the order status manually after checking the payment.', 'chip-for-woocommerce' ),
+				)
+			);
 		} else {
 			$error_message = __( 'Failed to capture payment.', 'chip-for-woocommerce' );
 			if ( is_array( $result ) && isset( $result['__all__'] ) ) {
