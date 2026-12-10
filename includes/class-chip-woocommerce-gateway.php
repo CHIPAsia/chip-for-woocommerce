@@ -901,7 +901,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		$payment_id = WC()->session->get( 'chip_preauthorize' );
 
 		if ( ! $payment_id && isset( $_SERVER['HTTP_X_SIGNATURE'] ) ) {
-			$content   = file_get_contents( 'php://input' );
+			$content   = $this->read_callback_body();
 			$signature = isset( $_SERVER['HTTP_X_SIGNATURE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_SIGNATURE'] ) ) : '';
 
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode
@@ -1010,7 +1010,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		$payment_id           = $stored_payment_id;
 
 		if ( isset( $_SERVER['HTTP_X_SIGNATURE'] ) ) {
-			$content = $this->read_callback_body();
+			$content = $this->read_callback_body( $order_id );
 
 			$signature = isset( $_SERVER['HTTP_X_SIGNATURE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_SIGNATURE'] ) ) : '';
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Required to decode RSA signature from payment gateway for verification.
@@ -1240,13 +1240,15 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 	 * Isolated in a method so the callback handler can be driven by tests, which
 	 * cannot populate php://input.
 	 *
+	 * @param int $order_id Order whose lock this request holds, if any.
 	 * @return string
 	 */
-	protected function read_callback_body() {
+	protected function read_callback_body( $order_id = 0 ) {
 		$max_bytes = 1024 * 1024;
 		$length    = isset( $_SERVER['CONTENT_LENGTH'] ) ? (int) $_SERVER['CONTENT_LENGTH'] : 0;
 
 		if ( $length > $max_bytes ) {
+			$this->release_callback_lock( $order_id );
 			wp_die(
 				esc_html__( 'Callback body is too large.', 'chip-for-woocommerce' ),
 				esc_html__( 'Payload Too Large', 'chip-for-woocommerce' ),
@@ -1264,6 +1266,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		fclose( $handle );
 
 		if ( false === $body || strlen( $body ) > $max_bytes ) {
+			$this->release_callback_lock( $order_id );
 			wp_die(
 				esc_html__( 'Callback body is too large.', 'chip-for-woocommerce' ),
 				esc_html__( 'Payload Too Large', 'chip-for-woocommerce' ),
@@ -1272,6 +1275,18 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		}
 
 		return $body;
+	}
+
+	/**
+	 * Release an order lock held by the callback reader, when there is one.
+	 *
+	 * @param int $order_id Order ID.
+	 * @return void
+	 */
+	private function release_callback_lock( $order_id ) {
+		if ( $order_id > 0 ) {
+			$this->release_lock( $order_id );
+		}
 	}
 
 	/**
@@ -3421,7 +3436,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 	 * Supports both MySQL (GET_LOCK) and PostgreSQL (pg_advisory_lock).
 	 *
 	 * @param int $order_id Order ID.
-	 * @return void
+	 * @return bool True when the lock is held.
 	 */
 	public function get_lock( $order_id ) {
 		global $wpdb;
@@ -3432,11 +3447,15 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			// PostgreSQL advisory lock using order_id as key.
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
 			$wpdb->query( $wpdb->prepare( 'SELECT pg_advisory_lock(%d)', $order_id ) );
-		} else {
-			// MySQL named lock with 15 second timeout.
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
-			$wpdb->query( $wpdb->prepare( 'SELECT GET_LOCK(%s, 15)', 'chip_payment_' . $order_id ) );
+			return true;
 		}
+
+		// MySQL named lock with 15 second timeout. A timeout returns 0; the
+		// caller must not change the order while another request holds it.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+		$result = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 15)', 'chip_payment_' . $order_id ) );
+
+		return '1' === (string) $result;
 	}
 
 	/**
@@ -3736,6 +3755,10 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		$order->delete_meta_data( '_chip_hold_expired' );
 		$order->delete_meta_data( '_chip_can_void' );
 		$order->delete_meta_data( '_chip_hold_timestamp' );
+
+		// Pre-orders with a delayed capture reach this method only after the
+		// capture succeeds; the hold path stores the grant instead, so clearing
+		// it here does not remove a release that still has to be actioned.
 		$this->store_purchase_meta( $order, $payment, $order_payment_method );
 		$order->payment_complete( $payment['id'] );
 		$order->save();
@@ -4816,7 +4839,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		$subscription = new WC_Subscription( $subscription_id );
 
 		if ( ! $payment_id && isset( $_SERVER['HTTP_X_SIGNATURE'] ) ) {
-			$content   = file_get_contents( 'php://input' );
+			$content   = $this->read_callback_body();
 			$signature = isset( $_SERVER['HTTP_X_SIGNATURE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_SIGNATURE'] ) ) : '';
 
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Required to decode RSA signature from payment gateway for verification.

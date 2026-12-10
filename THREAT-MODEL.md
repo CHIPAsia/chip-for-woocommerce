@@ -110,6 +110,8 @@ Shipped: `chip-for-woocommerce.php`, `includes/`, `assets/` (built JS/CSS/logos)
     Enforced: `includes/class-chip-woocommerce-gateway.php` `validate_token_purchase_owner`.
   - **I5** Callback and requery processing for one order is serialized.
     Enforced: `includes/class-chip-woocommerce-gateway.php` `get_lock` / `release_lock`.
+  - **I6** A callback body above 1 MB is rejected before signature verification.
+    Enforced: `includes/class-chip-woocommerce-gateway.php` `read_callback_body`.
 - sinks: `payment_complete()`, `update_status()`, `store_recurring_token()`, `wp_safe_redirect( get_return_url() )`,
   `WC()->cart->empty_cart()`.
 
@@ -148,6 +150,9 @@ Shipped: `chip-for-woocommerce.php`, `includes/`, `assets/` (built JS/CSS/logos)
   - **I4** Capture and void apply only to orders marked capturable/voidable and not expired.
     Enforced: `includes/class-chip-woocommerce-capture-payment.php` `ajax_capture_payment`,
     `includes/class-chip-woocommerce-void-payment.php` `ajax_void_payment`.
+  - **I5** Capture for one order is serialized and the grant is cleared when the payment completes.
+    Enforced: `includes/class-chip-woocommerce-capture-payment.php` `ajax_capture_payment`,
+    `maybe_auto_capture_on_status_change`; `includes/class-chip-woocommerce-gateway.php` `payment_complete`.
 - sinks: `capture_payment()`, `release_payment()`, `refund_payment()`, order status and meta writes.
 
 ### S4 Subscription payment methods
@@ -185,6 +190,8 @@ Shipped: `chip-for-woocommerce.php`, `includes/`, `assets/` (built JS/CSS/logos)
     Enforced: `includes/class-chip-woocommerce-payment-details.php` `render_detail_row` call sites.
   - **I4** The public banks route requires a valid `wp_rest` nonce from the `X-WP-Nonce` header.
     Enforced: `includes/class-chip-woocommerce.php` `banks_endpoint_permission`.
+  - **I5** A bank-list refresh is rate-limited per caller; responses served from the cache are not counted.
+    Enforced: `includes/class-chip-woocommerce.php` `maybe_throttle_bank_fetch`.
 - sinks: option writes (`update_option`), outbound HTTP to the gateway, WooCommerce debug log, order meta display.
 
 ### S6 Release pipeline

@@ -98,7 +98,11 @@ class Chip_Woocommerce_Capture_Payment {
 
 		// Serialize with the manual capture path and re-check under the lock:
 		// the order may have completed while this hook waited.
-		$gateway->get_lock( $order_id );
+		if ( ! $gateway->get_lock( $order_id ) ) {
+			$order->add_order_note( __( 'Auto-capture skipped: another request is processing this order.', 'chip-for-woocommerce' ) );
+			return;
+		}
+
 		$order = wc_get_order( $order_id );
 
 		if ( ! $order || 'yes' !== $order->get_meta( '_chip_can_void' ) ) {
@@ -131,8 +135,6 @@ class Chip_Woocommerce_Capture_Payment {
 		$chip   = $gateway->api();
 		$result = $chip->capture_payment( $purchase_id, array( 'amount' => $amount_in_cents ) );
 
-		$gateway->release_lock( $order_id );
-
 		if ( is_array( $result ) && isset( $result['id'] ) && 'paid' === $result['status'] ) {
 			// Mark the order as captured before completing it. The status
 			// change below re-enters this hook, so leaving the flag at 'yes'
@@ -141,6 +143,7 @@ class Chip_Woocommerce_Capture_Payment {
 			// capture again.
 			$order->update_meta_data( '_chip_can_void', 'no' );
 			$order->save();
+			$gateway->release_lock( $order_id );
 
 			// Use gateway's payment_complete method.
 			try {
@@ -169,6 +172,7 @@ class Chip_Woocommerce_Capture_Payment {
 					$error_message .= ' ' . implode( ' ', $messages );
 				}
 			}
+			$gateway->release_lock( $order_id );
 			$order->add_order_note( $error_message );
 		}
 	}
@@ -459,7 +463,9 @@ class Chip_Woocommerce_Capture_Payment {
 		// Serialize capture per order. Without the lock, two concurrent
 		// requests both pass the _chip_can_void check before either clears it
 		// and the customer's card can be captured twice.
-		$gateway->get_lock( $order_id );
+		if ( ! $gateway->get_lock( $order_id ) ) {
+			wp_send_json_error( array( 'message' => __( 'Another capture request is already running for this order. Please try again.', 'chip-for-woocommerce' ) ) );
+		}
 
 		$order = wc_get_order( $order_id );
 		if ( ! $order ) {
@@ -502,8 +508,6 @@ class Chip_Woocommerce_Capture_Payment {
 		$chip   = $gateway->api();
 		$result = $chip->capture_payment( $purchase_id, array( 'amount' => $amount_in_cents ) );
 
-		$gateway->release_lock( $order_id );
-
 		if ( is_array( $result ) && isset( $result['id'] ) && 'paid' === $result['status'] ) {
 			// Mark the order as captured before completing it. The status
 			// change below re-enters this hook, so leaving the flag at 'yes'
@@ -512,6 +516,7 @@ class Chip_Woocommerce_Capture_Payment {
 			// capture again.
 			$order->update_meta_data( '_chip_can_void', 'no' );
 			$order->save();
+			$gateway->release_lock( $order_id );
 
 			$order_marked_paid = true;
 
@@ -552,6 +557,7 @@ class Chip_Woocommerce_Capture_Payment {
 					$error_message .= ' ' . implode( ' ', $messages );
 				}
 			}
+			$gateway->release_lock( $order_id );
 			wp_send_json_error( array( 'message' => $error_message ) );
 		}
 	}
