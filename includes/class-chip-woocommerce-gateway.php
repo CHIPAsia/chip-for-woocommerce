@@ -1233,7 +1233,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		// against, so fall back to the reference, which is the order id at purchase
 		// create. Only for orders placed through a CHIP gateway: on a cash on delivery
 		// or bank transfer order a numeric reference would otherwise pass.
-		if ( '' === $stored_payment_id && empty( $history ) && $this->is_chip_order_payment_method( $payment_method ) ) {
+		if ( '' === $stored_payment_id && empty( $history ) && $this->is_chip_order_payment_method( $payment_method ) && $this->payment_brand_matches( $payment ) ) {
 			$reference = isset( $payment['reference'] ) ? (string) $payment['reference'] : '';
 
 			if ( '' !== $reference && (string) $order_id === $reference ) {
@@ -1261,6 +1261,130 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		}
 
 		return 0 === strpos( (string) $payment_method, 'wc_gateway_chip' );
+	}
+
+	/**
+	 * Whether a purchase payload's brand is this gateway's brand.
+	 *
+	 * The verification key is scoped to the credentials that fetched it, but a
+	 * payload does carry the brand it was created under, so a purchase created for
+	 * one brand can be refused by another brand's gateway before anything else is
+	 * compared. A payload with no brand, or a gateway with no brand configured, is
+	 * not judged here.
+	 *
+	 * @param array $payment Decoded purchase payload.
+	 * @return bool
+	 */
+	public function payment_brand_matches( $payment ) {
+		$payload_brand = isset( $payment['brand_id'] ) && is_scalar( $payment['brand_id'] ) ? strtolower( (string) $payment['brand_id'] ) : '';
+		$own_brand     = strtolower( (string) $this->brand_id );
+
+		if ( '' === $payload_brand || '' === $own_brand ) {
+			return true;
+		}
+
+		return $payload_brand === $own_brand;
+	}
+
+	/**
+	 * Remember the purchase created for a subscription payment-method change.
+	 *
+	 * The callback has to know which purchases this site created for the
+	 * subscription, not just which subscription the request names: the reference
+	 * alone is guessable, and a session can be lost while the payer is on the
+	 * payment page. The last few attempts are kept so a retry does not invalidate
+	 * an earlier purchase that is still payable.
+	 *
+	 * @param int   $subscription_id Subscription id.
+	 * @param array $payment         Purchase payload returned by the gateway.
+	 * @return void
+	 */
+	protected function remember_payment_method_change_purchase( $subscription_id, $payment ) {
+		if ( empty( $payment['id'] ) || ! function_exists( 'wcs_get_subscription' ) ) {
+			return;
+		}
+
+		$subscription = wcs_get_subscription( $subscription_id );
+
+		if ( ! $subscription ) {
+			return;
+		}
+
+		$history = $subscription->get_meta( '_chip_payment_method_change_purchases' );
+		$history = is_array( $history ) ? $history : array();
+
+		$purchase_id = (string) $payment['id'];
+
+		if ( ! in_array( $purchase_id, $history, true ) ) {
+			$history[] = $purchase_id;
+		}
+
+		$subscription->update_meta_data( '_chip_payment_method_change_purchases', array_slice( $history, -5 ) );
+		$subscription->save();
+	}
+
+	/**
+	 * Check that a payment-method-change callback carries a purchase this site made.
+	 *
+	 * Accepts the purchase recorded for the session that started the change, or one
+	 * this site stored on the subscription. A subscription with no record at all
+	 * (an upgrade in the middle of a change) falls through to the reference check.
+	 * The purchase's brand must be this gateway's brand when both are known.
+	 *
+	 * @param array  $payment         Decoded purchase payload.
+	 * @param int    $subscription_id Subscription id.
+	 * @param string $session_payment_id Purchase id the session started, if any.
+	 * @return true|WP_Error
+	 */
+	public function validate_payment_method_change_purchase( $payment, $subscription_id, $session_payment_id = '' ) {
+		$payment_id = isset( $payment['id'] ) && is_scalar( $payment['id'] ) ? (string) $payment['id'] : '';
+
+		if ( '' === $payment_id ) {
+			return new WP_Error(
+				'chip_callback_payment_id_missing',
+				__( 'Success callback rejected: the payment has no purchase ID.', 'chip-for-woocommerce' )
+			);
+		}
+
+		if ( ! $this->payment_brand_matches( $payment ) ) {
+			return new WP_Error(
+				'chip_callback_brand_mismatch',
+				__( 'Success callback rejected: the payment belongs to another account.', 'chip-for-woocommerce' )
+			);
+		}
+
+		$known = array();
+
+		if ( '' !== (string) $session_payment_id ) {
+			$known[] = (string) $session_payment_id;
+		}
+
+		if ( function_exists( 'wcs_get_subscription' ) ) {
+			$subscription = wcs_get_subscription( $subscription_id );
+
+			if ( $subscription ) {
+				$history = $subscription->get_meta( '_chip_payment_method_change_purchases' );
+				$history = is_array( $history ) ? $history : array();
+
+				foreach ( $history as $attempt_id ) {
+					$known[] = (string) $attempt_id;
+				}
+			}
+		}
+
+		if ( empty( $known ) ) {
+			// Nothing recorded: the reference check that follows still gates this.
+			return true;
+		}
+
+		if ( in_array( $payment_id, $known, true ) ) {
+			return true;
+		}
+
+		return new WP_Error(
+			'chip_callback_payment_mismatch',
+			__( 'Success callback rejected: the payment was not started for this subscription.', 'chip-for-woocommerce' )
+		);
 	}
 
 	/**
@@ -4268,6 +4392,8 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 
 		WC()->session->set( 'chip_payment_method_change_' . $order_id, $payment['id'] );
 
+		$this->remember_payment_method_change_purchase( $order_id, $payment );
+
 		$redirect_url = $payment['checkout_url'];
 
 		if ( is_array( $payment['payment_method_whitelist'] ) && ! empty( $payment['payment_method_whitelist'] ) ) {
@@ -4369,6 +4495,14 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		}
 
 		$this->get_lock( $payment_id );
+
+		$purchase_check = $this->validate_payment_method_change_purchase( $payment, $subscription_id, $payment_id );
+
+		if ( is_wp_error( $purchase_check ) ) {
+			$this->log_order_info( 'payment method change rejected: ' . $purchase_check->get_error_message(), $subscription );
+			$this->release_lock( $payment_id );
+			wp_die( esc_html( $purchase_check->get_error_message() ), '', array( 'response' => 400 ) );
+		}
 
 		$reference_check = $this->validate_callback_reference( $payment, $subscription_id );
 
