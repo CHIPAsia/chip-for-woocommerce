@@ -43,9 +43,10 @@ class Chip_Test_Callback_Gateway extends Chip_Woocommerce_Gateway {
 	/**
 	 * Read the callback body.
 	 *
+	 * @param int $order_id Order ID (unused).
 	 * @return string
 	 */
-	protected function read_callback_body() {
+	protected function read_callback_body( $order_id = 0 ) {
 		return $this->callback_body;
 	}
 
@@ -77,7 +78,9 @@ class Chip_Test_Callback_Gateway extends Chip_Woocommerce_Gateway {
 	 * @param int $order_id Order id.
 	 * @return void
 	 */
-	public function get_lock( $order_id ) {}
+	public function get_lock( $order_id ) {
+		return true;
+	}
 
 	/**
 	 * No database lock in tests.

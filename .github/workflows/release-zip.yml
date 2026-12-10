@@ -1,8 +1,13 @@
 name: Create Release Zip
 
+# A release created by deploy.yml with GITHUB_TOKEN does not trigger this
+# workflow; the deploy job attaches the zip itself.
 on:
   release:
     types: [created]
+
+permissions:
+  contents: write
 
 jobs:
   build-and-release:
@@ -11,10 +16,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '^24.11.0'
 
@@ -43,5 +48,10 @@ jobs:
       - name: Upload release asset
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
         run: |
-          gh release upload "${{ github.event.release.tag_name }}" chip-for-woocommerce.zip --clobber
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Unexpected release tag: $TAG"
+            exit 1
+          fi
+          gh release upload "$TAG" chip-for-woocommerce.zip --clobber

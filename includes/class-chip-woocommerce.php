@@ -307,6 +307,75 @@ class Chip_Woocommerce {
 	}
 
 	/**
+	 * Throttle calls that would make the store fetch the bank list again.
+	 *
+	 * A wp_rest nonce is a CSRF token, not authentication: anonymous visitors
+	 * share one. Only a request that will refresh an expired cache is counted.
+	 *
+	 * @param string $type Bank list type.
+	 * @return true|WP_Error
+	 */
+	private function maybe_throttle_bank_fetch( $type ) {
+		if ( ! in_array( $type, array( 'fpx_b2c', 'fpx_b2b1', 'unified' ), true ) ) {
+			return true;
+		}
+
+		if ( ! $this->bank_fetch_is_due( $type ) ) {
+			return true;
+		}
+
+		$limit  = (int) apply_filters( 'chip_banks_rate_limit', 10 );
+		$remote = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
+		$client = (string) apply_filters( 'chip_banks_rate_key', $remote, $type );
+
+		// Fixed window: the key changes every 10 seconds, so a hit does not
+		// extend the window and there is one write per window at most.
+		$window = (int) floor( time() / 10 );
+		$key    = 'chip_banks_rate_' . md5( $client ) . '_' . $window;
+		$hits   = (int) get_transient( $key );
+
+		if ( $hits >= $limit ) {
+			return new WP_Error(
+				'rest_too_many_requests',
+				__( 'Too many requests. Please try again shortly.', 'chip-for-woocommerce' ),
+				array( 'status' => 429 )
+			);
+		}
+
+		set_transient( $key, $hits + 1, 10 );
+
+		return true;
+	}
+
+	/**
+	 * Whether the bank list for this type is due for an API fetch.
+	 *
+	 * Matches the gateway's three-minute freshness window.
+	 *
+	 * @param string $type Bank list type.
+	 * @return bool
+	 */
+	private function bank_fetch_is_due( $type ) {
+		$keys = array( 'chip_fpx_b2c_banks' );
+
+		if ( 'fpx_b2b1' === $type ) {
+			$keys = array( 'chip_fpx_b2b1_banks' );
+		} elseif ( 'unified' === $type ) {
+			$keys = array( 'chip_fpx_b2c_banks', 'chip_fpx_b2b1_banks' );
+		}
+
+		foreach ( $keys as $key ) {
+			$data = get_transient( $key );
+
+			if ( false === $data || ! is_array( $data ) || ! isset( $data['timestamp'] ) || ( time() - (int) $data['timestamp'] ) > 180 ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
 	 * REST API endpoint to get bank/ewallet list.
 	 *
 	 * @param WP_REST_Request $request Request object.
@@ -322,6 +391,11 @@ class Chip_Woocommerce {
 
 		if ( ! $gateway_instance || ! ( $gateway_instance instanceof Chip_Woocommerce_Gateway ) ) {
 			return new WP_REST_Response( array( 'error' => 'Invalid gateway' ), 400 );
+		}
+
+		$throttle = $this->maybe_throttle_bank_fetch( $type );
+		if ( is_wp_error( $throttle ) ) {
+			return new WP_REST_Response( array( 'error' => $throttle->get_error_message() ), 429 );
 		}
 
 		$banks       = array();

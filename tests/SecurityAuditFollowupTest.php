@@ -284,4 +284,72 @@ class SecurityAuditFollowupTest extends GatewayTestCase {
 			$this->assertSame( 'wc_order_101', $args['key'], $field );
 		}
 	}
+
+	/**
+	 * A callback body above 1 MB is rejected before it is buffered.
+	 */
+	public function test_callback_body_over_one_megabyte_is_rejected() {
+		$gateway = $this->newGateway();
+
+		$_SERVER['CONTENT_LENGTH'] = 2 * 1024 * 1024;
+
+		try {
+			$this->callGatewayMethod( $gateway, 'read_callback_body', array( 0 ) );
+			$this->fail( 'The reader accepted an oversized body.' );
+		} catch ( Chip_Test_WpDie_Exception $e ) {
+			$this->assertSame( 413, $e->die_args['response'] );
+		} finally {
+			unset( $_SERVER['CONTENT_LENGTH'] );
+		}
+	}
+
+	/**
+	 * The bank-list throttle counts only requests that would refresh the
+	 * cache, and stops one caller after the fixed-window limit.
+	 */
+	public function test_bank_fetch_is_throttled_only_on_cache_miss() {
+		$loader = Chip_Woocommerce::get_instance();
+		$method = new ReflectionMethod( 'Chip_Woocommerce', 'maybe_throttle_bank_fetch' );
+		$method->setAccessible( true );
+
+		set_transient( 'chip_fpx_b2c_banks', array( 'timestamp' => time() ), 3600 );
+
+		for ( $i = 0; $i < 20; $i++ ) {
+			$this->assertTrue( $method->invoke( $loader, 'fpx_b2c' ) );
+		}
+
+		delete_transient( 'chip_fpx_b2c_banks' );
+
+		for ( $i = 0; $i < 10; $i++ ) {
+			$this->assertTrue( $method->invoke( $loader, 'fpx_b2c' ) );
+		}
+
+		$result = $method->invoke( $loader, 'fpx_b2c' );
+
+		$this->assertInstanceOf( 'WP_Error', $result );
+		$this->assertSame( 429, $result->error_data['rest_too_many_requests']['status'] );
+	}
+
+	/**
+	 * Completing a payment clears the capture grant and hold markers.
+	 */
+	public function test_payment_complete_clears_the_capture_grant() {
+		$order = new WC_Order( 500 );
+		$order->update_meta_data( '_chip_can_void', 'yes' );
+		$order->update_meta_data( '_chip_hold_timestamp', 123 );
+
+		$gateway = $this->newGateway();
+		$gateway->payment_complete(
+			$order,
+			array(
+				'id'                 => 'purch_1',
+				'is_recurring_token' => false,
+				'recurring_token'    => null,
+				'is_test'            => false,
+			)
+		);
+
+		$this->assertSame( '', $order->get_meta( '_chip_can_void' ) );
+		$this->assertSame( '', $order->get_meta( '_chip_hold_timestamp' ) );
+	}
 }
