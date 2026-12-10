@@ -3,7 +3,7 @@ Contributors: chipasia, wanzulnet, awisqirani, amirulazreen
 Tags: chip
 Requires at least: 6.3
 Tested up to: 7.2
-Stable tag: 2.2.1
+Stable tag: 2.2.2
 Requires PHP: 7.4
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -62,8 +62,8 @@ Integrate your WooCommerce site with CHIP as documented in our [API Documentatio
 
 == Changelog ==
 
-= 2.2.1 2026-12-02 =
-* Compatibility - Tested up to WooCommerce 11.3, WordPress 7.2 (RC4 verified) and PHP 8.6; no code changes.
+= 2.2.2 2026-12-10 =
+* Fixed - Saved card selection in the subscription change payment method form is now validated against the subscription's customer.
 
 [See changelog for all versions](https://raw.githubusercontent.com/CHIPAsia/chip-for-woocommerce/main/changelog.txt).
 
