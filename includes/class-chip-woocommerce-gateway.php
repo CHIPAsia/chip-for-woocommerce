@@ -985,11 +985,13 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		// Signed callbacks come from the gateway and are exempt.
 		if ( ! $this->callback_request_owns_order( $order ) ) {
 			$this->release_lock( $order_id );
-			wp_die(
-				esc_html__( 'You are not allowed to view this order.', 'chip-for-woocommerce' ),
-				esc_html__( 'Forbidden', 'chip-for-woocommerce' ),
-				array( 'response' => 403 )
+			wc_add_notice(
+				__( 'Please use the order link from your confirmation email to view this order.', 'chip-for-woocommerce' ),
+				'error'
 			);
+			$shop_url = function_exists( 'wc_get_page_permalink' ) ? wc_get_page_permalink( 'shop' ) : '';
+			wp_safe_redirect( $shop_url ? $shop_url : home_url( '/' ) );
+			exit;
 		}
 
 		$this->log_order_info( 'received success callback', $order );
@@ -1008,6 +1010,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			if ( openssl_verify( $content, base64_decode( $signature ), $this->get_public_key(), 'sha256WithRSAEncryption' ) !== 1 ) {
 				$message = __( 'Success callback failed to be processed due to failure in verification.', 'chip-for-woocommerce' );
 				$this->log_order_info( $message, $order );
+				$this->release_lock( $order_id );
 				wp_die( esc_html( $message ) );
 			}
 
@@ -1151,6 +1154,13 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 
 		$redirect_url = $this->get_return_url( $order );
 
+		// A return with an unpaid order must not show the "thank you" page.
+		// Send the customer back to the order-pay page to retry.
+		if ( ! $order->is_paid() && ! $order->has_status( array( 'pre-ordered', 'on-hold' ) ) ) {
+			wc_add_notice( __( 'Your payment was not completed. Please try again.', 'chip-for-woocommerce' ), 'error' );
+			$redirect_url = $order->get_checkout_payment_url();
+		}
+
 		if ( 'yes' === $this->cancel_order_flow && ! $order->is_paid() && ! $order->has_status( array( 'pre-ordered', 'on-hold' ) ) ) {
 			$redirect_url = esc_url_raw( $order->get_cancel_order_url_raw() );
 		}
@@ -1207,11 +1217,15 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 	/**
 	 * Whether a non-paid gateway status ends the order.
 	 *
+	 * CHIP purchase statuses that end a purchase are expired, cancelled,
+	 * blocked and overdue. A status such as due, created or viewed can still
+	 * become paid, so it must not fail the order.
+	 *
 	 * @param string $status Gateway payment status.
 	 * @return bool
 	 */
 	protected function callback_status_fails_order( $status ) {
-		return in_array( strtolower( (string) $status ), array( 'expired', 'cancelled', 'failed' ), true );
+		return in_array( strtolower( (string) $status ), array( 'expired', 'cancelled', 'blocked', 'overdue' ), true );
 	}
 
 	/**
@@ -2616,11 +2630,13 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 
 		$due_timestamp = $this->get_due_timestamp();
 
+		$browser_return_url = add_query_arg( 'key', $order->get_order_key(), $callback_url );
+
 		$params = array(
 			'success_callback' => $callback_url,
-			'success_redirect' => $callback_url,
-			'failure_redirect' => $callback_url,
-			'cancel_redirect'  => $callback_url,
+			'success_redirect' => $browser_return_url,
+			'failure_redirect' => $browser_return_url,
+			'cancel_redirect'  => $browser_return_url,
 			'force_recurring'  => false,
 			'send_receipt'     => false,
 			'creator_agent'    => 'WooCommerce: ' . CHIP_WOOCOMMERCE_MODULE_VERSION,

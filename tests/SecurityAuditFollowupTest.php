@@ -186,7 +186,9 @@ class SecurityAuditFollowupTest extends GatewayTestCase {
 
 		$this->assertTrue( $this->callGatewayMethod( $gateway, 'callback_status_fails_order', array( 'expired' ) ) );
 		$this->assertTrue( $this->callGatewayMethod( $gateway, 'callback_status_fails_order', array( 'cancelled' ) ) );
-		$this->assertTrue( $this->callGatewayMethod( $gateway, 'callback_status_fails_order', array( 'failed' ) ) );
+		$this->assertTrue( $this->callGatewayMethod( $gateway, 'callback_status_fails_order', array( 'blocked' ) ) );
+		$this->assertTrue( $this->callGatewayMethod( $gateway, 'callback_status_fails_order', array( 'overdue' ) ) );
+		$this->assertFalse( $this->callGatewayMethod( $gateway, 'callback_status_fails_order', array( 'failed' ) ) );
 	}
 
 	/**
@@ -211,15 +213,20 @@ class SecurityAuditFollowupTest extends GatewayTestCase {
 		$method = new ReflectionMethod( 'Chip_Woocommerce_API', 'redact_sensitive' );
 		$method->setAccessible( true );
 
-		$json = '{"cardholder_name":"Jane Doe","masked_pan":"411111******1111",'
-			. '"recurring_token":"tok_abc","email":"jane@example.com","phone":"+60123","amount":100}';
+		$json = '{"cardholder_name":"Jane \"JJ\" Doe","masked_pan":"411111******1111",'
+			. '"recurring_token":"tok_abc","email":"jane@example.com","phone":60123,'
+			. '"street_address":"1 Main Street","personal_code":"900101-01-1234",'
+			. '"client":{"full_name":"Jane Doe","bank_account":"1234567890"},"amount":100}';
 
 		$out = $method->invoke( $api, $json );
 
-		$this->assertStringNotContainsString( 'Jane Doe', $out );
+		$this->assertStringNotContainsString( 'JJ', $out );
 		$this->assertStringNotContainsString( '411111******1111', $out );
 		$this->assertStringNotContainsString( 'tok_abc', $out );
 		$this->assertStringNotContainsString( 'jane@example.com', $out );
+		$this->assertStringNotContainsString( 'Main Street', $out );
+		$this->assertStringNotContainsString( '900101', $out );
+		$this->assertStringNotContainsString( '1234567890', $out );
 		$this->assertStringContainsString( '"amount":100', $out );
 	}
 

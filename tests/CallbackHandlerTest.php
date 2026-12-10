@@ -481,12 +481,37 @@ class CallbackHandlerTest extends PHPUnit\Framework\TestCase {
 		try {
 			$this->deliver( $this->purchase( 'purchase-own' ), false );
 			$this->fail( 'The handler accepted an unsigned callback without ownership.' );
-		} catch ( Chip_Test_WpDie_Exception $e ) {
-			$this->assertSame( 403, $e->die_args['response'] );
+		} catch ( Chip_Test_Redirect_Exception $e ) {
+			$this->assertSame( 'http://example.com/shop/', $e->url );
 		}
 
 		$this->assertSame( 'pending', $this->order->get_status() );
 		$this->assertSame( '', $this->order->get_transaction_id() );
+		$this->assertNotEmpty( $GLOBALS['__chip_test_notices'] );
+	}
+
+	/**
+	 * A still-unpaid return goes back to the order-pay page, not the
+	 * "thank you" page.
+	 */
+	public function test_unpaid_return_redirects_to_the_pay_page() {
+		$payment           = $this->purchase( 'purchase-own' );
+		$payment['status'] = 'due';
+
+		$api          = new Chip_Test_Callback_API();
+		$api->payment = $payment;
+
+		$GLOBALS['__chip_test_api']                   = $api;
+		$GLOBALS['__chip_test_session_get']['order_awaiting_payment'] = self::ORDER_ID;
+
+		try {
+			$this->deliver( $payment, false );
+			$this->fail( 'The handler did not redirect.' );
+		} catch ( Chip_Test_Redirect_Exception $e ) {
+			$this->assertStringContainsString( '/order-pay/', $e->url );
+		}
+
+		$this->assertSame( 'pending', $this->order->get_status() );
 	}
 
 	/**

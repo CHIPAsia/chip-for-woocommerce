@@ -309,6 +309,7 @@ class AdminTokenMetaboxTest extends PHPUnit\Framework\TestCase {
 	 */
 	public function test_metabox_registered_on_subscription_screen() {
 		$GLOBALS['__chip_test_screen_id'] = 'shop_subscription';
+		$GLOBALS['__chip_test_can_edit_orders'] = true;
 
 		$this->newMetabox()->add_token_metabox();
 
@@ -316,6 +317,18 @@ class AdminTokenMetaboxTest extends PHPUnit\Framework\TestCase {
 		$box = $GLOBALS['__chip_test_meta_boxes']['chip-subscription-token'];
 		$this->assertSame( 'shop_subscription', $box['screen'] );
 		$this->assertSame( 'side', $box['context'] );
+	}
+
+	/**
+	 * The metabox is not registered for a user who cannot manage payments.
+	 */
+	public function test_metabox_not_registered_without_manage_woocommerce() {
+		$GLOBALS['__chip_test_screen_id']       = 'shop_subscription';
+		$GLOBALS['__chip_test_can_edit_orders'] = false;
+
+		$this->newMetabox()->add_token_metabox();
+
+		$this->assertArrayNotHasKey( 'chip-subscription-token', $GLOBALS['__chip_test_meta_boxes'] );
 	}
 
 	/**

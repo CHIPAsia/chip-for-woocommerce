@@ -82,6 +82,10 @@ class Chip_Woocommerce_Admin_Token {
 			return;
 		}
 
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+			return;
+		}
+
 		add_meta_box(
 			'chip-subscription-token',
 			__( 'CHIP Saved Card', 'chip-for-woocommerce' ),

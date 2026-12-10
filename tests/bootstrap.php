@@ -311,6 +311,8 @@ if ( ! class_exists( 'WC_Order' ) ) {
 		public function get_transaction_id() { return $this->transaction_id; }
 		public function is_paid() { return in_array( $this->status, array( 'processing', 'completed' ), true ); }
 		public function get_checkout_order_received_url() { return 'http://example.com/order-received/' . $this->id . '/'; }
+		public function get_order_key() { return $GLOBALS['__chip_test_order_key'] ?? ( 'wc_order_' . $this->id ); }
+		public function get_checkout_payment_url( $on_checkout = false ) { return 'http://example.com/checkout/order-pay/' . $this->id . '/?pay_for_order=true&key=' . $this->get_order_key(); }
 		public function get_cancel_order_url_raw() { return 'http://example.com/cancel/' . $this->id . '/'; }
 	}
 }
@@ -878,6 +880,30 @@ if ( ! function_exists( 'wc_add_notice' ) ) {
 			'message' => $message,
 			'type'    => $type,
 		);
+	}
+}
+
+if ( ! function_exists( 'home_url' ) ) {
+	/**
+	 * Stub for home_url().
+	 *
+	 * @param string $path Path.
+	 * @return string
+	 */
+	function home_url( $path = '' ) {
+		return 'http://example.com' . $path;
+	}
+}
+
+if ( ! function_exists( 'wc_get_page_permalink' ) ) {
+	/**
+	 * Stub for wc_get_page_permalink().
+	 *
+	 * @param string $page Page slug.
+	 * @return string
+	 */
+	function wc_get_page_permalink( $page = 'shop' ) {
+		return 'http://example.com/' . $page . '/';
 	}
 }
 

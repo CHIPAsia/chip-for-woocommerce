@@ -370,19 +370,18 @@ class Chip_Woocommerce_API {
 	 */
 	public function log_info( $text ) {
 		if ( 'yes' === $this->debug ) {
-			$this->logger->log( "INFO: {$text};" );
+			$this->logger->log( 'INFO: ' . $this->redact_sensitive( (string) $text ) . ';' );
 		}
 	}
 
 	/**
 	 * Redact sensitive fields from a serialized API response before logging.
 	 *
-	 * The CHIP purchase response can contain cardholder name and masked PAN
-	 * (PII). Masked PAN is not a full card number, but the cardholder name is
-	 * personal data that should not land in debug logs. Replace those values
-	 * with a placeholder so debug logging stays safe to enable.
+	 * JSON bodies are decoded, redacted by key and encoded again, so escaped
+	 * quotes and non-string values are handled. The wc_print_r() fallback
+	 * covers array dumps.
 	 *
-	 * @param string $text Serialized response text (e.g. wc_print_r output).
+	 * @param string $text Serialized response text (JSON or wc_print_r output).
 	 * @return string Redacted text.
 	 */
 	private function redact_sensitive( $text ) {
@@ -390,7 +389,59 @@ class Chip_Woocommerce_API {
 			return $text;
 		}
 
-		$sensitive_keys = array(
+		$decoded = json_decode( $text, true );
+
+		if ( is_array( $decoded ) ) {
+			return wp_json_encode( $this->redact_array( $decoded ) );
+		}
+
+		foreach ( $this->sensitive_keys() as $key ) {
+			// wc_print_r() arrays, e.g. [cardholder_name] => John Doe.
+			$text = preg_replace(
+				'/(\[' . preg_quote( $key, '/' ) . '\]\s*=>\s*)[^\n]+/i',
+				'${1}[REDACTED]',
+				$text
+			);
+
+			// Fallback for JSON that did not decode, e.g. a truncated body.
+			// The value pattern keeps escaped quotes inside the match.
+			$text = preg_replace(
+				'/("' . preg_quote( $key, '/' ) . '"\s*:\s*")(?:[^"\\\\]|\\\\.)*(")/i',
+				'${1}[REDACTED]${2}',
+				$text
+			);
+		}
+
+		return $text;
+	}
+
+	/**
+	 * Recursively redact sensitive keys in a decoded JSON array.
+	 *
+	 * @param array $data Decoded data.
+	 * @return array
+	 */
+	private function redact_array( $data ) {
+		$keys = $this->sensitive_keys();
+
+		foreach ( $data as $key => $value ) {
+			if ( in_array( (string) $key, $keys, true ) ) {
+				$data[ $key ] = '[REDACTED]';
+			} elseif ( is_array( $value ) ) {
+				$data[ $key ] = $this->redact_array( $value );
+			}
+		}
+
+		return $data;
+	}
+
+	/**
+	 * Keys whose values must never reach a log.
+	 *
+	 * @return array
+	 */
+	private function sensitive_keys() {
+		return array(
 			'cardholder_name',
 			'masked_pan',
 			'recurring_token',
@@ -399,25 +450,15 @@ class Chip_Woocommerce_API {
 			'email',
 			'phone',
 			'full_name',
+			'street_address',
+			'shipping_street_address',
+			'zip_code',
+			'shipping_zip_code',
+			'city',
+			'shipping_city',
+			'personal_code',
+			'bank_account',
 		);
-
-		foreach ( $sensitive_keys as $key ) {
-			// JSON payloads, e.g. "cardholder_name":"John Doe".
-			$text = preg_replace(
-				'/("' . preg_quote( $key, '/' ) . '"\s*:\s*")[^"]*(")/i',
-				'${1}[REDACTED]${2}',
-				$text
-			);
-
-			// wc_print_r() arrays, e.g. [cardholder_name] => John Doe.
-			$text = preg_replace(
-				'/(\[' . preg_quote( $key, '/' ) . '\]\s*=>\s*)[^\n]+/i',
-				'${1}[REDACTED]',
-				$text
-			);
-		}
-
-		return $text;
 	}
 
 	/**
@@ -432,10 +473,11 @@ class Chip_Woocommerce_API {
 			return;
 		}
 
-		$error_text = "ERROR: {$error_text};";
+		$error_text = 'ERROR: ' . $this->redact_sensitive( (string) $error_text ) . ';';
 
 		if ( $error_data ) {
-			$error_text .= ' ERROR DATA: ' . wc_print_r( $error_data, true ) . ';';
+			$data        = is_string( $error_data ) ? $error_data : wc_print_r( $error_data, true );
+			$error_text .= ' ERROR DATA: ' . $this->redact_sensitive( $data ) . ';';
 		}
 
 		$this->logger->log( $error_text );
