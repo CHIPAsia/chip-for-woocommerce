@@ -1674,6 +1674,44 @@ if ( ! function_exists( 'wc_get_order' ) ) {
 }
 
 /**
+ * Stub for the WooCommerce Pre-Orders helper, driven by test globals.
+ */
+if ( ! class_exists( 'WC_Pre_Orders_Order' ) ) {
+	class WC_Pre_Orders_Order {
+
+		/**
+		 * Whether the order contains a pre-order.
+		 *
+		 * @param WC_Order $order Order.
+		 * @return bool
+		 */
+		public static function order_contains_pre_order( $order ) {
+			return $GLOBALS['__chip_test_is_pre_order'] ?? false;
+		}
+
+		/**
+		 * Whether the pre-order needs a payment token.
+		 *
+		 * @param WC_Order $order Order.
+		 * @return bool
+		 */
+		public static function order_requires_payment_tokenization( $order ) {
+			return $GLOBALS['__chip_test_pre_order_needs_token'] ?? false;
+		}
+
+		/**
+		 * Mark the order as pre-ordered.
+		 *
+		 * @param WC_Order $order Order.
+		 * @return void
+		 */
+		public static function mark_order_as_pre_ordered( $order ) {
+			$order->update_status( 'pre-ordered' );
+		}
+	}
+}
+
+/**
  * Minimal stand-in for WooCommerce's OrderInternalStatus enum in the test env.
  */
 class Chip_Test_Order_Internal_Status {
@@ -1696,6 +1734,7 @@ if ( file_exists( $autoloader ) ) {
 	require_once $autoloader;
 }
 
+// Load the GatewayTestCase helper so child test classes can resolve the parent.
 require_once __DIR__ . '/GatewayTestCase.php';
 
 /**

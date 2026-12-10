@@ -1,35 +1,37 @@
 <?php
 /**
- * Callback payment binding tests.
+ * Callback purchase binding tests.
  *
- * A callback body is signed, but the signature only proves it came from the
- * gateway: it does not say which order it belongs to. These tests pin down the
- * binding between the purchase in the callback body and the order that
- * received it.
+ * The callback handler takes the purchase from the request body. These tests pin
+ * down the checks that tie that purchase to the order whose callback URL was
+ * called.
  *
  * @package CHIP_For_WooCommerce
  */
 
 /**
- * Callback payment binding test case.
+ * Callback purchase binding test case.
  */
 class CallbackOrderBindingTest extends GatewayTestCase {
 
 	/**
 	 * Build a paid purchase payload.
 	 *
-	 * @param string $id        Purchase id.
-	 * @param string $reference Reference sent on purchase create.
+	 * @param string   $id        Purchase id.
+	 * @param string   $reference Reference sent on purchase create.
+	 * @param int|null $total     Calculated-from-products total.
+	 * @param int|null $override  Charged amount.
 	 * @return array
 	 */
-	private function payment( $id, $reference ) {
+	private function purchase( $id, $reference, $total = 10000, $override = null ) {
 		return array(
 			'id'        => $id,
 			'status'    => 'paid',
 			'reference' => $reference,
 			'purchase'  => array(
-				'total'    => 10000,
-				'currency' => 'MYR',
+				'total'          => $total,
+				'total_override' => $override,
+				'currency'       => 'MYR',
 			),
 		);
 	}
@@ -42,10 +44,12 @@ class CallbackOrderBindingTest extends GatewayTestCase {
 			$GLOBALS['__chip_test_order_total'],
 			$GLOBALS['__chip_test_order_currency']
 		);
+
+		parent::tearDown();
 	}
 
 	/**
-	 * Call the validator.
+	 * Call the binding validator.
 	 *
 	 * @param array  $payment        Callback payload.
 	 * @param int    $order_id       Order the callback was delivered for.
@@ -66,8 +70,8 @@ class CallbackOrderBindingTest extends GatewayTestCase {
 	/**
 	 * The order's own purchase must be accepted.
 	 */
-	public function test_accepts_payment_matching_stored_purchase() {
-		$result = $this->validate( $this->payment( 'purchase-aaa', '123' ), 123, 'purchase-aaa' );
+	public function test_accepts_purchase_matching_stored_purchase() {
+		$result = $this->validate( $this->purchase( 'purchase-aaa', '123' ), 123, 'purchase-aaa' );
 
 		$this->assertTrue( $result );
 	}
@@ -78,7 +82,7 @@ class CallbackOrderBindingTest extends GatewayTestCase {
 	 */
 	public function test_accepts_purchase_from_order_attempt_history() {
 		$result = $this->validate(
-			$this->payment( 'purchase-old', '123' ),
+			$this->purchase( 'purchase-old', '123' ),
 			123,
 			'purchase-new',
 			array( 'purchase-old', 'purchase-new' )
@@ -88,15 +92,14 @@ class CallbackOrderBindingTest extends GatewayTestCase {
 	}
 
 	/**
-	 * A genuine signed payload for another order's purchase must be rejected —
-	 * this is the replay case: same store, different order.
+	 * A purchase that belongs to a different order must be rejected.
 	 */
-	public function test_rejects_payment_belonging_to_another_order() {
+	public function test_rejects_purchase_belonging_to_another_order() {
 		$result = $this->validate(
-			$this->payment( 'purchase-attacker', '999' ),
+			$this->purchase( 'purchase-other', '999' ),
 			123,
-			'purchase-victim',
-			array( 'purchase-victim' )
+			'purchase-own',
+			array( 'purchase-own' )
 		);
 
 		$this->assertInstanceOf( WP_Error::class, $result );
@@ -107,10 +110,10 @@ class CallbackOrderBindingTest extends GatewayTestCase {
 	 */
 	public function test_rejects_same_reference_with_different_purchase() {
 		$result = $this->validate(
-			$this->payment( 'purchase-attacker', '123' ),
+			$this->purchase( 'purchase-other', '123' ),
 			123,
-			'purchase-victim',
-			array( 'purchase-victim' )
+			'purchase-own',
+			array( 'purchase-own' )
 		);
 
 		$this->assertInstanceOf( WP_Error::class, $result );
@@ -122,7 +125,7 @@ class CallbackOrderBindingTest extends GatewayTestCase {
 	 * binding instead.
 	 */
 	public function test_accepts_legacy_order_without_meta_when_reference_matches() {
-		$result = $this->validate( $this->payment( 'purchase-aaa', '123' ), 123, '', array() );
+		$result = $this->validate( $this->purchase( 'purchase-aaa', '123' ), 123, '', array() );
 
 		$this->assertTrue( $result );
 	}
@@ -131,7 +134,7 @@ class CallbackOrderBindingTest extends GatewayTestCase {
 	 * Without meta, a payload that does not identify this order is rejected.
 	 */
 	public function test_rejects_legacy_order_when_reference_mismatches() {
-		$result = $this->validate( $this->payment( 'purchase-attacker', '999' ), 123, '', array() );
+		$result = $this->validate( $this->purchase( 'purchase-other', '999' ), 123, '', array() );
 
 		$this->assertInstanceOf( WP_Error::class, $result );
 	}
@@ -139,8 +142,8 @@ class CallbackOrderBindingTest extends GatewayTestCase {
 	/**
 	 * A payload without a purchase id cannot be bound to anything.
 	 */
-	public function test_rejects_payment_without_id() {
-		$payment = $this->payment( '', '123' );
+	public function test_rejects_purchase_without_id() {
+		$payment = $this->purchase( '', '123' );
 		unset( $payment['id'] );
 
 		$result = $this->validate( $payment, 123, 'purchase-aaa' );
@@ -155,7 +158,7 @@ class CallbackOrderBindingTest extends GatewayTestCase {
 	 */
 	public function test_rejects_legacy_fallback_for_non_chip_payment_method() {
 		$result = $this->validate(
-			$this->payment( 'purchase-aaa', '123' ),
+			$this->purchase( 'purchase-aaa', '123' ),
 			123,
 			'',
 			array(),
@@ -166,6 +169,22 @@ class CallbackOrderBindingTest extends GatewayTestCase {
 	}
 
 	/**
+	 * Merchant-created payment blocks are CHIP gateways too, so their orders keep the
+	 * no-meta fallback.
+	 */
+	public function test_accepts_legacy_fallback_for_created_block_payment_method() {
+		$result = $this->validate(
+			$this->purchase( 'purchase-aaa', '123' ),
+			123,
+			'',
+			array(),
+			'chip_block_1'
+		);
+
+		$this->assertTrue( $result );
+	}
+
+	/**
 	 * Amount check: paid total and currency agree with the order.
 	 */
 	public function test_amount_matches_order() {
@@ -173,7 +192,21 @@ class CallbackOrderBindingTest extends GatewayTestCase {
 		$GLOBALS['__chip_test_order_currency'] = 'MYR';
 		$order                                 = new WC_Order( 123 );
 
-		$result = $this->amount_check( $this->payment( 'purchase-aaa', '123' ), $order );
+		$result = $this->amount_check( $this->purchase( 'purchase-aaa', '123' ), $order );
+
+		$this->assertTrue( $result );
+	}
+
+	/**
+	 * Amount check: shipping and fees make the products total differ from the charged
+	 * amount, so the override is what has to match.
+	 */
+	public function test_amount_matches_on_total_override() {
+		$GLOBALS['__chip_test_order_total']    = 105.0;
+		$GLOBALS['__chip_test_order_currency'] = 'MYR';
+		$order                                 = new WC_Order( 123 );
+
+		$result = $this->amount_check( $this->purchase( 'purchase-aaa', '123', 9000, 10500 ), $order );
 
 		$this->assertTrue( $result );
 	}
@@ -186,7 +219,7 @@ class CallbackOrderBindingTest extends GatewayTestCase {
 		$GLOBALS['__chip_test_order_currency'] = 'MYR';
 		$order                                 = new WC_Order( 123 );
 
-		$result = $this->amount_check( $this->payment( 'purchase-aaa', '123' ), $order );
+		$result = $this->amount_check( $this->purchase( 'purchase-aaa', '123' ), $order );
 
 		$this->assertInstanceOf( WP_Error::class, $result );
 		$this->assertStringContainsString( 'does not match the order', $result->get_error_message() );
@@ -200,7 +233,7 @@ class CallbackOrderBindingTest extends GatewayTestCase {
 		$GLOBALS['__chip_test_order_currency'] = 'USD';
 		$order                                 = new WC_Order( 123 );
 
-		$result = $this->amount_check( $this->payment( 'purchase-aaa', '123' ), $order );
+		$result = $this->amount_check( $this->purchase( 'purchase-aaa', '123' ), $order );
 
 		$this->assertInstanceOf( WP_Error::class, $result );
 	}
@@ -214,7 +247,7 @@ class CallbackOrderBindingTest extends GatewayTestCase {
 		$GLOBALS['__chip_test_order_currency'] = 'MYR';
 		$order                                 = new WC_Order( 123 );
 
-		$payment = $this->payment( 'purchase-aaa', '123' );
+		$payment = $this->purchase( 'purchase-aaa', '123' );
 		unset( $payment['purchase'] );
 
 		$this->assertTrue( $this->amount_check( $payment, $order ) );
@@ -234,5 +267,40 @@ class CallbackOrderBindingTest extends GatewayTestCase {
 		$this->makeAccessible( $method );
 
 		return $method->invoke( $gateway, $payment, $order );
+	}
+
+	/**
+	 * The payment-method-change callback binds on the subscription id it names.
+	 */
+	public function test_reference_must_match_the_subscription() {
+		$gateway = $this->newGateway();
+
+		$method = new ReflectionMethod( 'Chip_Woocommerce_Gateway', 'validate_callback_reference' );
+		$this->makeAccessible( $method );
+
+		$this->assertTrue( $method->invoke( $gateway, $this->purchase( 'purchase-aaa', '77' ), 77 ) );
+		$this->assertInstanceOf( WP_Error::class, $method->invoke( $gateway, $this->purchase( 'purchase-aaa', '78' ), 77 ) );
+	}
+
+	/**
+	 * A token purchase is only accepted for the customer it was created for.
+	 */
+	public function test_token_purchase_must_be_the_one_started_for_that_customer() {
+		$gateway = $this->newGateway();
+
+		$method = new ReflectionMethod( 'Chip_Woocommerce_Gateway', 'validate_token_purchase_owner' );
+		$this->makeAccessible( $method );
+
+		$payment = $this->purchase( 'purchase-aaa', '42' );
+
+		$this->assertInstanceOf( WP_Error::class, $method->invoke( $gateway, $payment ) );
+
+		set_transient( 'chip_token_purchase_purchase-aaa', 42, 60 );
+		$this->assertTrue( $method->invoke( $gateway, $payment ) );
+
+		set_transient( 'chip_token_purchase_purchase-aaa', 7, 60 );
+		$this->assertInstanceOf( WP_Error::class, $method->invoke( $gateway, $payment ) );
+
+		delete_transient( 'chip_token_purchase_purchase-aaa' );
 	}
 }
