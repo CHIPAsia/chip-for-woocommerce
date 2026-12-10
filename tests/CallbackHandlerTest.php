@@ -142,7 +142,9 @@ class CallbackHandlerTest extends PHPUnit\Framework\TestCase {
 			$GLOBALS['__chip_test_is_pre_order'],
 			$GLOBALS['__chip_test_pre_order_needs_token'],
 			$GLOBALS['__chip_test_session_data'],
-			$GLOBALS['__chip_test_chosen_payment_method']
+			$GLOBALS['__chip_test_chosen_payment_method'],
+			$GLOBALS['__chip_test_order_total'],
+			$GLOBALS['__chip_test_order_currency']
 		);
 
 		parent::tearDown();
