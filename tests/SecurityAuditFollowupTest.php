@@ -247,4 +247,41 @@ class SecurityAuditFollowupTest extends GatewayTestCase {
 		$this->assertStringNotContainsString( '411111******1111', $out );
 		$this->assertStringContainsString( '[amount] => 100', $out );
 	}
+
+	/**
+	 * The three browser redirects carry the order key; the server-to-server
+	 * callback does not.
+	 */
+	public function test_browser_redirects_carry_the_order_key() {
+		$gateway = $this->newGateway(
+			array(
+				'id'                       => 'wc_gateway_chip',
+				'payment_method_whitelist' => array(),
+				'disable_redirect'         => 'no',
+			)
+		);
+
+		$captured = null;
+		$api      = $this->createMock( 'Chip_Woocommerce_API' );
+		$api->method( 'create_payment' )->willReturnCallback(
+			static function ( $params ) use ( &$captured ) {
+				$captured = $params;
+				return array();
+			}
+		);
+		$this->setGatewayProperty( $gateway, 'cached_api', $api );
+
+		$gateway->process_payment( 101 );
+
+		$this->assertIsArray( $captured );
+
+		parse_str( (string) parse_url( $captured['success_callback'], PHP_URL_QUERY ), $callback_args );
+		$this->assertArrayNotHasKey( 'key', $callback_args );
+
+		foreach ( array( 'success_redirect', 'failure_redirect', 'cancel_redirect' ) as $field ) {
+			parse_str( (string) parse_url( $captured[ $field ], PHP_URL_QUERY ), $args );
+			$this->assertArrayHasKey( 'key', $args, $field );
+			$this->assertSame( 'wc_order_101', $args['key'], $field );
+		}
+	}
 }

@@ -392,7 +392,9 @@ class Chip_Woocommerce_API {
 		$decoded = json_decode( $text, true );
 
 		if ( is_array( $decoded ) ) {
-			return wp_json_encode( $this->redact_array( $decoded ) );
+			$encoded = wp_json_encode( $this->redact_array( $decoded ) );
+
+			return false === $encoded ? '[REDACTED JSON]' : $encoded;
 		}
 
 		foreach ( $this->sensitive_keys() as $key ) {
@@ -422,10 +424,10 @@ class Chip_Woocommerce_API {
 	 * @return array
 	 */
 	private function redact_array( $data ) {
-		$keys = $this->sensitive_keys();
+		$keys = array_map( 'strtolower', $this->sensitive_keys() );
 
 		foreach ( $data as $key => $value ) {
-			if ( in_array( (string) $key, $keys, true ) ) {
+			if ( in_array( strtolower( (string) $key ), $keys, true ) ) {
 				$data[ $key ] = '[REDACTED]';
 			} elseif ( is_array( $value ) ) {
 				$data[ $key ] = $this->redact_array( $value );

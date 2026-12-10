@@ -985,6 +985,13 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		// Signed callbacks come from the gateway and are exempt.
 		if ( ! $this->callback_request_owns_order( $order ) ) {
 			$this->release_lock( $order_id );
+
+			// The visitor may not have a session cookie yet; set it so the
+			// notice survives the redirect and the message is actually shown.
+			if ( function_exists( 'WC' ) && WC()->session && method_exists( WC()->session, 'set_customer_session_cookie' ) ) {
+				WC()->session->set_customer_session_cookie( true );
+			}
+
 			wc_add_notice(
 				__( 'Please use the order link from your confirmation email to view this order.', 'chip-for-woocommerce' ),
 				'error'
@@ -1131,9 +1138,8 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 
 			$this->log_order_info( 'payment on hold, awaiting capture. Purchase ID: ' . $payment['id'], $order );
 		} elseif ( ! $order->is_paid() ) {
-			// A purchase that is still due or pending can still be paid. Only a
-			// final gateway status fails the order, so a replayed or premature
-			// callback cannot cancel a customer's pending payment.
+			// Only a final gateway status fails a pending order, so a status
+			// that can still be paid leaves the order open.
 			if ( $order->has_status( 'pending' ) && $this->callback_status_fails_order( $payment['status'] ) ) {
 				$order->update_status( 'failed' );
 			}

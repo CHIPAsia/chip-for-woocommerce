@@ -469,8 +469,8 @@ class CallbackHandlerTest extends PHPUnit\Framework\TestCase {
 	}
 
 	/**
-	 * An unsigned callback without proof of ownership is refused before any
-	 * state change and never receives the keyed order URL.
+	 * An unsigned return without the session or order key is redirected to
+	 * the shop and changes nothing.
 	 */
 	public function test_unsigned_callback_without_ownership_is_rejected() {
 		$api          = new Chip_Test_Callback_API();
