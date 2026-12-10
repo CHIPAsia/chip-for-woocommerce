@@ -1175,7 +1175,6 @@ if ( ! function_exists( 'wc_clean' ) ) {
 	}
 }
 
-
 if ( ! class_exists( 'WC_Customer' ) ) {
 	/**
 	 * Minimal WC_Customer stub for the subscription payment-method flows.
@@ -1189,14 +1188,56 @@ if ( ! class_exists( 'WC_Customer' ) ) {
 
 if ( ! function_exists( 'wcs_get_subscription' ) ) {
 	/**
-	 * Stub for wcs_get_subscription(). Returns a test subscription object
-	 * driven by a global, or null.
+	 * Stub for wcs_get_subscription(). Driven by `__chip_test_subscription`
+	 * (single subscription) or `__chip_test_subscriptions` (id => subscription
+	 * map), and null when neither holds the id.
 	 *
 	 * @param int $id Subscription ID.
 	 * @return object|null
 	 */
 	function wcs_get_subscription( $id ) {
+		if ( isset( $GLOBALS['__chip_test_subscriptions'][ $id ] ) ) {
+			return $GLOBALS['__chip_test_subscriptions'][ $id ];
+		}
+
 		return $GLOBALS['__chip_test_subscription'] ?? null;
+	}
+}
+
+if ( ! class_exists( 'WCS_Customer_Store' ) ) {
+	/**
+	 * Minimal WCS_Customer_Store stub. Returns the ids in
+	 * `__chip_test_subscription_ids` and counts the lookups.
+	 */
+	class WCS_Customer_Store {
+
+		/**
+		 * Number of get_users_subscription_ids() calls.
+		 *
+		 * @var int
+		 */
+		public static $lookups = 0;
+
+		/**
+		 * Stub for instance().
+		 *
+		 * @return self
+		 */
+		public static function instance() {
+			return new self();
+		}
+
+		/**
+		 * Stub for get_users_subscription_ids().
+		 *
+		 * @param int $customer_id Customer id.
+		 * @return array
+		 */
+		public function get_users_subscription_ids( $customer_id ) {
+			self::$lookups++;
+
+			return $GLOBALS['__chip_test_subscription_ids'] ?? array();
+		}
 	}
 }
 

@@ -105,6 +105,15 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 	protected $disable_recurring_support;
 
 	/**
+	 * Whether the current change payment method request must leave the
+	 * subscription on its current payment method because the saved card it
+	 * posted was rejected.
+	 *
+	 * @var bool
+	 */
+	protected $rejected_payment_method_change = false;
+
+	/**
 	 * Payment method whitelist.
 	 *
 	 * @var array
@@ -4030,13 +4039,17 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			return;
 		}
 
-		$token = WC_Payment_Tokens::get( wc_clean( $payment_token_value ) );
+		$token = WC_Payment_Tokens::get( absint( $payment_token_value ) );
 
-		// The posted token id is attacker-controlled. Only a saved card owned by
-		// this subscription's customer and issued by this gateway instance may be
-		// attached; otherwise a customer could point their subscription at another
-		// customer's stored card and have the renewal charged to it.
+		// The posted token id is untrusted input, so the card has to belong to
+		// this subscription's customer and to this gateway instance.
 		if ( ! $this->is_token_attachable_to_subscription( $subscription, $token ) ) {
+			// Leave the subscription on its current payment method: it must not
+			// move to this gateway without a card to charge.
+			$this->rejected_payment_method_change = true;
+			add_filter( 'woocommerce_subscriptions_update_payment_via_pay_shortcode', array( $this, 'skip_payment_method_change_for_rejected_token' ), 10, 3 );
+			wc_add_notice( __( 'The saved card selected cannot be used for this subscription. Please choose another card or add a new card.', 'chip-for-woocommerce' ), 'error' );
+			$this->log_order_info( 'change payment method refused: the selected saved card is not available for this subscription', $subscription );
 			return;
 		}
 
@@ -4068,11 +4081,28 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 	}
 
 	/**
+	 * Keep WooCommerce Subscriptions from moving the subscription to this
+	 * gateway when the saved card posted with the request was rejected.
+	 *
+	 * @param bool            $allow              Whether to update the payment method.
+	 * @param string          $new_payment_method New payment method id.
+	 * @param WC_Subscription $subscription       Subscription object.
+	 * @return bool
+	 */
+	public function skip_payment_method_change_for_rejected_token( $allow, $new_payment_method = '', $subscription = null ) {
+		if ( $this->rejected_payment_method_change ) {
+			return false;
+		}
+
+		return $allow;
+	}
+
+	/**
 	 * Whether a saved payment token may be attached to a subscription through
 	 * the customer-facing change payment method form.
 	 *
-	 * @param WC_Subscription                $subscription Subscription object.
-	 * @param WC_Payment_Token_CC|false|null $token      Saved payment token, or a falsy value when the posted id did not resolve.
+	 * @param WC_Subscription       $subscription Subscription object.
+	 * @param WC_Payment_Token|null $token      Saved payment token, or null when the posted id did not resolve.
 	 * @return bool
 	 */
 	protected function is_token_attachable_to_subscription( $subscription, $token ) {
@@ -4089,7 +4119,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		}
 
 		// Only the subscription's own customer may drive this form; the nonce
-		// WooCommerce Subscriptions verifies is per customer, not per token.
+		// WooCommerce Subscriptions verifies covers the customer, not the card.
 		if ( get_current_user_id() !== $customer_id ) {
 			return false;
 		}
@@ -4100,7 +4130,8 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		}
 
 		// auto_charge() matches the subscription's token by exact gateway id, so
-		// a token issued by another CHIP gateway instance cannot be charged here.
+		// a token issued by another CHIP gateway instance (base gateway or a
+		// clone) cannot be charged here. $this->id is this instance's id.
 		return $token->get_gateway_id() === $this->id;
 	}
 

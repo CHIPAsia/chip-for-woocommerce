@@ -3,8 +3,9 @@
  * Tests for the customer-facing "change payment method" token handler.
  *
  * The handler runs on `woocommerce_subscription_change_payment_method_via_pay_shortcode`
- * and trusts the token id posted in `wc-<gateway id>-payment-token`. A customer must
- * never be able to attach another customer's saved card to their own subscription.
+ * and takes a token id from `wc-<gateway id>-payment-token`. Only a saved card that
+ * belongs to the subscription's customer and to this gateway instance may be
+ * attached to the subscription.
  *
  * @package CHIP_For_WooCommerce
  */
@@ -29,14 +30,48 @@ class Chip_Test_Change_Payment_Subscription {
 	private $customer_id;
 
 	/**
+	 * Whether the payment method supports subscription features.
+	 *
+	 * @var bool
+	 */
+	private $supports;
+
+	/**
+	 * Value returned for get_time( 'next_payment' ).
+	 *
+	 * @var int
+	 */
+	private $next_payment;
+
+	/**
+	 * Whether has_status() reports an active/on-hold subscription.
+	 *
+	 * @var bool
+	 */
+	private $status_ok;
+
+	/**
 	 * Constructor.
 	 *
-	 * @param int $id          Subscription id.
-	 * @param int $customer_id Customer (user) id.
+	 * @param int   $id          Subscription id.
+	 * @param int   $customer_id Customer (user) id.
+	 * @param array $args        Optional behaviour overrides.
 	 */
-	public function __construct( $id, $customer_id ) {
-		$this->id          = $id;
-		$this->customer_id = $customer_id;
+	public function __construct( $id, $customer_id, $args = array() ) {
+		$args = array_merge(
+			array(
+				'supports'     => true,
+				'next_payment' => 1790000000,
+				'status_ok'    => true,
+			),
+			$args
+		);
+
+		$this->id           = $id;
+		$this->customer_id  = $customer_id;
+		$this->supports     = $args['supports'];
+		$this->next_payment = $args['next_payment'];
+		$this->status_ok    = $args['status_ok'];
 	}
 
 	/**
@@ -45,6 +80,15 @@ class Chip_Test_Change_Payment_Subscription {
 	 * @return int
 	 */
 	public function get_id() {
+		return $this->id;
+	}
+
+	/**
+	 * Stub for WC_Order::get_order_number(), used by log_order_info().
+	 *
+	 * @return int
+	 */
+	public function get_order_number() {
 		return $this->id;
 	}
 
@@ -64,7 +108,7 @@ class Chip_Test_Change_Payment_Subscription {
 	 * @return bool
 	 */
 	public function payment_method_supports( $feature ) {
-		return true;
+		return $this->supports;
 	}
 
 	/**
@@ -74,7 +118,7 @@ class Chip_Test_Change_Payment_Subscription {
 	 * @return int
 	 */
 	public function get_time( $date_type ) {
-		return 0;
+		return 'next_payment' === $date_type ? $this->next_payment : 0;
 	}
 
 	/**
@@ -84,7 +128,7 @@ class Chip_Test_Change_Payment_Subscription {
 	 * @return bool
 	 */
 	public function has_status( $statuses ) {
-		return true;
+		return $this->status_ok;
 	}
 }
 
@@ -155,41 +199,6 @@ class Chip_Test_Change_Payment_Token {
 	}
 }
 
-if ( ! class_exists( 'WCS_Customer_Store' ) ) {
-	/**
-	 * Minimal WCS_Customer_Store stub that records lookups.
-	 */
-	class WCS_Customer_Store {
-
-		/**
-		 * Number of get_users_subscription_ids() calls.
-		 *
-		 * @var int
-		 */
-		public static $lookups = 0;
-
-		/**
-		 * Stub for instance().
-		 *
-		 * @return self
-		 */
-		public static function instance() {
-			return new self();
-		}
-
-		/**
-		 * Stub for get_users_subscription_ids().
-		 *
-		 * @param int $customer_id Customer id.
-		 * @return array
-		 */
-		public function get_users_subscription_ids( $customer_id ) {
-			self::$lookups++;
-			return array();
-		}
-	}
-}
-
 /**
  * Gateway stub that records token attachments instead of writing them.
  */
@@ -230,10 +239,13 @@ class ChangePaymentMethodTokenTest extends PHPUnit\Framework\TestCase {
 	protected function setUp(): void {
 		parent::setUp();
 
-		$GLOBALS['__chip_test_nonce_valid']     = true;
-		$GLOBALS['__chip_test_current_user_id'] = 3;
-		$GLOBALS['__chip_test_customer_tokens'] = array();
-		WCS_Customer_Store::$lookups            = 0;
+		$GLOBALS['__chip_test_nonce_valid']       = true;
+		$GLOBALS['__chip_test_current_user_id']   = 3;
+		$GLOBALS['__chip_test_customer_tokens']   = array();
+		$GLOBALS['__chip_test_subscriptions']     = array();
+		$GLOBALS['__chip_test_subscription_ids']  = array();
+		$GLOBALS['__chip_test_notices']           = array();
+		WCS_Customer_Store::$lookups              = 0;
 
 		unset(
 			$_POST['_wcsnonce'],
@@ -243,13 +255,31 @@ class ChangePaymentMethodTokenTest extends PHPUnit\Framework\TestCase {
 	}
 
 	/**
+	 * Drop the globals the handler and its stubs read.
+	 *
+	 * @return void
+	 */
+	protected function tearDown(): void {
+		unset(
+			$GLOBALS['__chip_test_nonce_valid'],
+			$GLOBALS['__chip_test_current_user_id'],
+			$GLOBALS['__chip_test_customer_tokens'],
+			$GLOBALS['__chip_test_subscriptions'],
+			$GLOBALS['__chip_test_subscription_ids'],
+			$GLOBALS['__chip_test_notices']
+		);
+
+		parent::tearDown();
+	}
+
+	/**
 	 * Build a gateway without running WC_Payment_Gateway::__construct().
 	 *
 	 * @return Chip_Test_Change_Payment_Gateway
 	 */
 	private function newGateway() {
-		$reflection = new ReflectionClass( 'Chip_Test_Change_Payment_Gateway' );
-		$gateway    = $reflection->newInstanceWithoutConstructor();
+		$reflection  = new ReflectionClass( 'Chip_Test_Change_Payment_Gateway' );
+		$gateway     = $reflection->newInstanceWithoutConstructor();
 		$gateway->id = 'wc_gateway_chip';
 
 		return $gateway;
@@ -262,13 +292,32 @@ class ChangePaymentMethodTokenTest extends PHPUnit\Framework\TestCase {
 	 * @return void
 	 */
 	private function postToken( $token_id ) {
-		$_POST['_wcsnonce'] = 'valid';
+		$_POST['_wcsnonce']                        = 'valid';
 		$_POST['wc-wc_gateway_chip-payment-token'] = (string) $token_id;
 	}
 
 	/**
-	 * Another customer's saved card must never be attached — and the
-	 * update-all flag must not reach the customer's subscription list.
+	 * Error notices recorded by wc_add_notice().
+	 *
+	 * @return array
+	 */
+	private function errorNotices() {
+		$notices = isset( $GLOBALS['__chip_test_notices'] ) ? $GLOBALS['__chip_test_notices'] : array();
+
+		return array_values(
+			array_filter(
+				$notices,
+				static function ( $notice ) {
+					return 'error' === $notice['type'];
+				}
+			)
+		);
+	}
+
+	/**
+	 * A card that belongs to another customer must not be attached, the card
+	 * holder must be told, and the subscription must stay on its current
+	 * payment method.
 	 */
 	public function test_foreign_token_is_rejected() {
 		$subscription = new Chip_Test_Change_Payment_Subscription( 12, 3 );
@@ -286,6 +335,8 @@ class ChangePaymentMethodTokenTest extends PHPUnit\Framework\TestCase {
 
 		$this->assertCount( 0, $gateway->attached );
 		$this->assertSame( 0, WCS_Customer_Store::$lookups );
+		$this->assertCount( 1, $this->errorNotices() );
+		$this->assertFalse( $gateway->skip_payment_method_change_for_rejected_token( true ) );
 	}
 
 	/**
@@ -305,6 +356,7 @@ class ChangePaymentMethodTokenTest extends PHPUnit\Framework\TestCase {
 		$gateway->handle_change_payment_method_shortcode( $subscription );
 
 		$this->assertCount( 0, $gateway->attached );
+		$this->assertCount( 1, $this->errorNotices() );
 	}
 
 	/**
@@ -320,6 +372,7 @@ class ChangePaymentMethodTokenTest extends PHPUnit\Framework\TestCase {
 		$gateway->handle_change_payment_method_shortcode( $subscription );
 
 		$this->assertCount( 0, $gateway->attached );
+		$this->assertCount( 1, $this->errorNotices() );
 	}
 
 	/**
@@ -344,6 +397,60 @@ class ChangePaymentMethodTokenTest extends PHPUnit\Framework\TestCase {
 	}
 
 	/**
+	 * A subscription without a customer cannot carry a saved card.
+	 */
+	public function test_subscription_without_customer_is_rejected() {
+		$subscription = new Chip_Test_Change_Payment_Subscription( 12, 0 );
+
+		$GLOBALS['__chip_test_current_user_id'] = 0;
+		$GLOBALS['__chip_test_customer_tokens'] = array(
+			new Chip_Test_Change_Payment_Token( 1, 0 ),
+		);
+
+		$this->postToken( 1 );
+
+		$gateway = $this->newGateway();
+		$gateway->handle_change_payment_method_shortcode( $subscription );
+
+		$this->assertCount( 0, $gateway->attached );
+		$this->assertCount( 1, $this->errorNotices() );
+	}
+
+	/**
+	 * A false subscription (what wcs_get_subscription() returns for a bad id)
+	 * must not be dereferenced.
+	 */
+	public function test_false_subscription_is_ignored() {
+		$this->postToken( 1 );
+
+		$gateway = $this->newGateway();
+		$gateway->handle_change_payment_method_shortcode( false );
+
+		$this->assertCount( 0, $gateway->attached );
+		$this->assertCount( 0, $this->errorNotices() );
+	}
+
+	/**
+	 * No token posted, or the "add new card" choice: nothing to attach, and no
+	 * error notice so the new-card flow continues normally.
+	 */
+	public function test_new_or_missing_token_is_a_no_op() {
+		$subscription = new Chip_Test_Change_Payment_Subscription( 12, 3 );
+
+		$gateway = $this->newGateway();
+
+		$gateway->handle_change_payment_method_shortcode( $subscription );
+		$this->assertCount( 0, $gateway->attached );
+
+		$this->postToken( 'new' );
+		$gateway->handle_change_payment_method_shortcode( $subscription );
+		$this->assertCount( 0, $gateway->attached );
+
+		$this->assertCount( 0, $this->errorNotices() );
+		$this->assertTrue( $gateway->skip_payment_method_change_for_rejected_token( true ) );
+	}
+
+	/**
 	 * The customer's own token still switches normally.
 	 */
 	public function test_own_token_is_attached() {
@@ -361,23 +468,43 @@ class ChangePaymentMethodTokenTest extends PHPUnit\Framework\TestCase {
 		$this->assertCount( 1, $gateway->attached );
 		$this->assertSame( 12, $gateway->attached[0]['order_id'] );
 		$this->assertSame( 1, $gateway->attached[0]['token']->get_id() );
+		$this->assertCount( 0, $this->errorNotices() );
+		$this->assertTrue( $gateway->skip_payment_method_change_for_rejected_token( true ) );
 	}
 
 	/**
-	 * A foreign token is rejected even without the update-all flag.
+	 * The update-all loop reuses the validated token for the customer's other
+	 * eligible subscriptions and skips the ones that cannot be updated.
 	 */
-	public function test_foreign_token_is_rejected_without_update_all() {
+	public function test_update_all_attaches_the_validated_token_to_eligible_subscriptions() {
 		$subscription = new Chip_Test_Change_Payment_Subscription( 12, 3 );
 
 		$GLOBALS['__chip_test_customer_tokens'] = array(
-			new Chip_Test_Change_Payment_Token( 1, 2 ),
+			new Chip_Test_Change_Payment_Token( 1, 3 ),
 		);
 
+		$GLOBALS['__chip_test_subscriptions'] = array(
+			// Eligible.
+			13 => new Chip_Test_Change_Payment_Subscription( 13, 3 ),
+			// No remaining payment.
+			14 => new Chip_Test_Change_Payment_Subscription( 14, 3, array( 'next_payment' => 0 ) ),
+			// Not active/on-hold.
+			15 => new Chip_Test_Change_Payment_Subscription( 15, 3, array( 'status_ok' => false ) ),
+			// Gateway does not support a subscription change.
+			16 => new Chip_Test_Change_Payment_Subscription( 16, 3, array( 'supports' => false ) ),
+		);
+
+		$GLOBALS['__chip_test_subscription_ids'] = array( 12, 13, 14, 15, 16 );
+
 		$this->postToken( 1 );
+		$_POST['update_all_subscriptions_payment_method'] = '1';
 
 		$gateway = $this->newGateway();
 		$gateway->handle_change_payment_method_shortcode( $subscription );
 
-		$this->assertCount( 0, $gateway->attached );
+		$order_ids = array_column( $gateway->attached, 'order_id' );
+
+		$this->assertSame( array( 12, 13 ), $order_ids );
+		$this->assertSame( 1, $gateway->attached[1]['token']->get_id() );
 	}
 }
