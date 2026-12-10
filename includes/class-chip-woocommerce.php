@@ -303,6 +303,23 @@ class Chip_Woocommerce {
 			return new WP_Error( 'rest_forbidden', __( 'Invalid nonce.', 'chip-for-woocommerce' ), array( 'status' => 403 ) );
 		}
 
+		// A wp_rest nonce is a CSRF token, not authentication: anonymous
+		// visitors share one. Bound how often one caller can make the store
+		// call the bank-list API when the transient cache is cold.
+		$remote = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
+		$key    = 'chip_banks_rate_' . md5( $remote );
+		$hits   = (int) get_transient( $key );
+
+		if ( $hits >= 10 ) {
+			return new WP_Error(
+				'rest_too_many_requests',
+				__( 'Too many requests. Please try again shortly.', 'chip-for-woocommerce' ),
+				array( 'status' => 429 )
+			);
+		}
+
+		set_transient( $key, $hits + 1, 10 );
+
 		return true;
 	}
 
