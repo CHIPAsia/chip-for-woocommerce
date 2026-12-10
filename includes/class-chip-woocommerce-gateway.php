@@ -968,10 +968,11 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		// Use the order's payment method to get the correct meta key (handles legacy callbacks).
 		$order_payment_method = $order->get_payment_method();
 		$payment              = $order->get_meta( '_' . $order_payment_method . '_purchase', true );
-		$payment_id           = isset( $payment['id'] ) ? $payment['id'] : '';
+		$stored_payment_id    = isset( $payment['id'] ) ? (string) $payment['id'] : '';
+		$payment_id           = $stored_payment_id;
 
 		if ( isset( $_SERVER['HTTP_X_SIGNATURE'] ) ) {
-			$content = file_get_contents( 'php://input' );
+			$content = $this->read_callback_body();
 
 			$signature = isset( $_SERVER['HTTP_X_SIGNATURE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_SIGNATURE'] ) ) : '';
 			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Required to decode RSA signature from payment gateway for verification.
@@ -1009,6 +1010,18 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			wp_die( esc_html( $message ) );
 		}
 
+		// Bind the purchase in the callback body to the order that received it. A valid
+		// signature proves the body came from the gateway, not which order it belongs to.
+		$purchase_id_history = $order->get_meta( '_' . $order_payment_method . '_purchase_ids', true );
+		$binding             = $this->validate_callback_payment( $payment, $order_id, $stored_payment_id, $purchase_id_history, $order_payment_method );
+
+		if ( is_wp_error( $binding ) ) {
+			$this->log_order_info( 'callback rejected: ' . $binding->get_error_message() . ' Purchase ID: ' . $payment_id, $order );
+			$this->release_lock( $order_id );
+			// 4xx: a payload for another order will not become valid on retry.
+			wp_die( esc_html( $binding->get_error_message() ), '', array( 'response' => 400 ) );
+		}
+
 		if ( 'paid' === $payment['status'] ) {
 			if ( $this->order_contains_pre_order( $order ) && $this->order_requires_payment_tokenization( $order ) ) {
 				if ( $payment['is_recurring_token'] || ! empty( $payment['recurring_token'] ) ) {
@@ -1020,7 +1033,20 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 
 				WC_Pre_Orders_Order::mark_order_as_pre_ordered( $order );
 			} elseif ( ! $order->is_paid() ) {
-				$this->payment_complete( $order, $payment );
+				$amount_check = $this->order_contains_pre_order( $order )
+					? true
+					: $this->payment_matches_order_amount( $payment, $order );
+
+				if ( is_wp_error( $amount_check ) ) {
+					// Money was taken, so do not complete and do not overwrite the purchase
+					// meta: leave the order for a human with both amounts in the note.
+					$this->log_order_info( 'callback amount mismatch. ' . $amount_check->get_error_message() . ' Purchase ID: ' . $payment['id'], $order );
+					/* translators: %s: Purchase ID */
+					$order->add_order_note( $amount_check->get_error_message() . ' ' . sprintf( __( 'Purchase ID: %s.', 'chip-for-woocommerce' ), $payment['id'] ) );
+					$order->update_status( OrderInternalStatus::ON_HOLD, __( 'Payment received but the amount does not match the order.', 'chip-for-woocommerce' ) );
+				} else {
+					$this->payment_complete( $order, $payment );
+				}
 			}
 
 			WC()->cart->empty_cart();
@@ -1111,6 +1137,120 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		wp_safe_redirect( $redirect_url );
 
 		exit;
+	}
+
+	/**
+	 * Read the raw callback request body.
+	 *
+	 * Isolated in a method so the callback handler can be driven by tests, which
+	 * cannot populate php://input.
+	 *
+	 * @return string
+	 */
+	protected function read_callback_body() {
+		return file_get_contents( 'php://input' );
+	}
+
+	/**
+	 * Check that a callback payment belongs to the order that received it.
+	 *
+	 * The X-Signature branch adopts the purchase from the request body, and a body
+	 * signed for one purchase is still a valid signature when it is replayed at
+	 * another order's callback URL. Binding it here means a signed notification can
+	 * only ever act on the order its purchase was created for.
+	 *
+	 * @param array       $payment          Decoded purchase payload.
+	 * @param int         $order_id         Order the callback was delivered for.
+	 * @param string      $stored_payment_id Purchase id stored on the order, if any.
+	 * @param array|mixed $history          Purchase ids previously attempted on the order.
+	 * @param string      $payment_method   Payment method the order was placed with.
+	 * @return true|WP_Error True when the payload belongs to this order.
+	 */
+	public function validate_callback_payment( $payment, $order_id, $stored_payment_id, $history = array(), $payment_method = '' ) {
+		$payment_id = isset( $payment['id'] ) ? (string) $payment['id'] : '';
+
+		if ( '' === $payment_id ) {
+			return new WP_Error(
+				'chip_callback_payment_id_missing',
+				__( 'Success callback rejected: the payment has no purchase ID.', 'chip-for-woocommerce' )
+			);
+		}
+
+		$stored_payment_id = (string) $stored_payment_id;
+
+		if ( '' !== $stored_payment_id && $payment_id === $stored_payment_id ) {
+			return true;
+		}
+
+		// A customer who retried payment leaves earlier purchases behind; a delayed
+		// callback for one of those attempts still belongs to this order.
+		if ( is_array( $history ) ) {
+			foreach ( $history as $attempt_id ) {
+				if ( (string) $attempt_id === $payment_id ) {
+					return true;
+				}
+			}
+		}
+
+		// Orders created before purchase meta was stored have nothing to compare
+		// against, so fall back to the reference, which is the order id at purchase
+		// create. Only for orders actually placed through a CHIP gateway: on a cash on
+		// delivery or bank transfer order a numeric reference would otherwise pass.
+		$is_chip_method = 0 === strpos( (string) $payment_method, 'wc_gateway_chip' );
+
+		if ( '' === $stored_payment_id && empty( $history ) && $is_chip_method ) {
+			$reference = isset( $payment['reference'] ) ? (string) $payment['reference'] : '';
+
+			if ( '' !== $reference && (string) $order_id === $reference ) {
+				return true;
+			}
+		}
+
+		return new WP_Error(
+			'chip_callback_payment_mismatch',
+			__( 'Success callback rejected: the payment does not belong to this order.', 'chip-for-woocommerce' )
+		);
+	}
+
+	/**
+	 * Compare a paid purchase total and currency with the order it is completing.
+	 *
+	 * A purchase that is already on the order's attempt history can still be settled
+	 * after an admin edited the order total, so the identifier match alone is not
+	 * enough for a completion: the money has to agree too.
+	 *
+	 * @param array    $payment Decoded purchase payload.
+	 * @param WC_Order $order   Order about to be completed.
+	 * @return true|WP_Error True when the paid amount matches, or cannot be compared.
+	 */
+	public function payment_matches_order_amount( $payment, $order ) {
+		$total    = isset( $payment['purchase']['total'] ) ? $payment['purchase']['total'] : null;
+		$currency = isset( $payment['purchase']['currency'] ) ? $payment['purchase']['currency'] : null;
+
+		if ( null === $total || null === $currency ) {
+			return true;
+		}
+
+		// Same expression the purchase was created with, so the comparison is against
+		// the amount the gateway was actually asked to collect.
+		$order_total    = (int) round( (float) $order->get_total() * 100 );
+		$order_currency = (string) $order->get_currency();
+
+		if ( (int) $total === $order_total && strtoupper( (string) $currency ) === strtoupper( $order_currency ) ) {
+			return true;
+		}
+
+		return new WP_Error(
+			'chip_callback_amount_mismatch',
+			sprintf(
+				/* translators: 1: paid amount, 2: paid currency, 3: order amount, 4: order currency */
+				__( 'Paid amount does not match the order: received %1$s %2$s, order is %3$s %4$s.', 'chip-for-woocommerce' ),
+				number_format( (int) $total / 100, 2, '.', '' ),
+				strtoupper( (string) $currency ),
+				number_format( $order_total / 100, 2, '.', '' ),
+				strtoupper( $order_currency )
+			)
+		);
 	}
 
 	/**

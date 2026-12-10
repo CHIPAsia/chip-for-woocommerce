@@ -169,8 +169,35 @@ if ( ! class_exists( 'WC_Order' ) ) {
 	 * Minimal WC_Order stub so gateway tests can mock it.
 	 */
 	class WC_Order {
-		public function __construct( $order_id = 0 ) {}
-		public function get_id() { return 0; }
+
+		/** @var int Order id. */
+		private $id = 0;
+
+		/** @var array Order meta. */
+		private $meta = array();
+
+		/** @var string Order status. */
+		private $status = 'pending';
+
+		/** @var string Transaction id. */
+		private $transaction_id = '';
+
+		/** @var array Order notes. */
+		public $notes = array();
+
+		/** @var array Status transitions, in order. */
+		public $status_log = array();
+
+		/**
+		 * Constructor.
+		 *
+		 * @param int $order_id Order id.
+		 */
+		public function __construct( $order_id = 0 ) {
+			$this->id = (int) $order_id;
+		}
+
+		public function get_id() { return $this->id; }
 		public function get_total() { return $GLOBALS['__chip_test_order_total'] ?? 0.0; }
 		public function get_currency() { return $GLOBALS['__chip_test_order_currency'] ?? 'MYR'; }
 		public function get_billing_email() { return $GLOBALS['__chip_test_order_billing']['email'] ?? ''; }
@@ -192,9 +219,97 @@ if ( ! class_exists( 'WC_Order' ) ) {
 		public function get_customer_note() { return ''; }
 		public function get_user_id() { return 0; }
 		public function get_items() { return array(); }
-		public function get_payment_method() { return ''; }
+		public function get_payment_method() { return $GLOBALS['__chip_test_order_payment_method'] ?? ''; }
 		public function get_payment_method_title() { return ''; }
-		public function get_order_number() { return 0; }
+		public function get_order_number() { return $this->id; }
+
+		/**
+		 * Read order meta.
+		 *
+		 * @param string $key    Meta key.
+		 * @param bool   $single Unused; the stub never stores arrays of values.
+		 * @return mixed
+		 */
+		public function get_meta( $key, $single = true ) {
+			return array_key_exists( $key, $this->meta ) ? $this->meta[ $key ] : '';
+		}
+
+		/**
+		 * Write order meta.
+		 *
+		 * @param string $key   Meta key.
+		 * @param mixed  $value Value.
+		 * @return void
+		 */
+		public function update_meta_data( $key, $value ) {
+			$this->meta[ $key ] = $value;
+		}
+
+		public function delete_meta_data( $key ) {
+			unset( $this->meta[ $key ] );
+		}
+
+		/**
+		 * Store the order (no-op; the stub is already in memory).
+		 *
+		 * @return void
+		 */
+		public function save() {}
+
+		public function get_status() { return $this->status; }
+
+		/**
+		 * Status check.
+		 *
+		 * @param string|array $status Single status or list.
+		 * @return bool
+		 */
+		public function has_status( $status ) {
+			return in_array( $this->status, (array) $status, true );
+		}
+
+		/**
+		 * Change status.
+		 *
+		 * @param string $status New status.
+		 * @param string $note   Optional note.
+		 * @return void
+		 */
+		public function update_status( $status, $note = '' ) {
+			$this->status       = $status;
+			$this->status_log[] = $status;
+			if ( '' !== $note ) {
+				$this->add_order_note( $note );
+			}
+		}
+
+		/**
+		 * Add an order note.
+		 *
+		 * @param string $note Note text.
+		 * @return void
+		 */
+		public function add_order_note( $note ) {
+			$this->notes[] = $note;
+		}
+
+		/**
+		 * Complete payment.
+		 *
+		 * @param string $transaction_id Transaction id.
+		 * @return void
+		 */
+		public function payment_complete( $transaction_id = '' ) {
+			$this->transaction_id = $transaction_id;
+			$this->status         = 'processing';
+			$this->status_log[]   = 'processing';
+		}
+
+		public function set_transaction_id( $transaction_id ) { $this->transaction_id = $transaction_id; }
+		public function get_transaction_id() { return $this->transaction_id; }
+		public function is_paid() { return in_array( $this->status, array( 'processing', 'completed' ), true ); }
+		public function get_checkout_order_received_url() { return 'http://example.com/order-received/' . $this->id . '/'; }
+		public function get_cancel_order_url_raw() { return 'http://example.com/cancel/' . $this->id . '/'; }
 	}
 }
 
@@ -448,6 +563,16 @@ if ( ! class_exists( 'WC_Payment_Gateway' ) ) {
 		 * @return void
 		 */
 		public function save_payment_method_checkbox() {}
+
+		/**
+		 * Stub for WC_Payment_Gateway::get_return_url().
+		 *
+		 * @param WC_Order|null $order Order.
+		 * @return string
+		 */
+		public function get_return_url( $order = null ) {
+			return 'http://example.com/thank-you/';
+		}
 	}
 }
 
@@ -593,9 +718,11 @@ if ( ! function_exists( 'WC' ) ) {
 	if ( ! class_exists( 'Chip_Test_WC' ) ) {
 		class Chip_Test_WC {
 			public $session;
+			public $cart;
 
 			public function __construct() {
 				$this->session = new Chip_Test_Session();
+				$this->cart    = new Chip_Test_Cart();
 			}
 
 			public function api_request_url( $id ) {
@@ -653,6 +780,10 @@ if ( ! function_exists( 'WC' ) ) {
 
 			public function get_cart_contents_total() {
 				return $this->cart_contents_total;
+			}
+
+			public function empty_cart() {
+				$this->fees = array();
 			}
 		}
 	}
@@ -1446,13 +1577,125 @@ if ( ! function_exists( 'plugins_url' ) ) {
 	}
 }
 
+/**
+ * Thrown by the wp_die() stub so a handler test can assert on a refusal.
+ */
+class Chip_Test_WpDie_Exception extends Exception {
+
+	/** @var array wp_die() arguments. */
+	public $die_args = array();
+
+	/**
+	 * Constructor.
+	 *
+	 * @param string $message Message passed to wp_die().
+	 * @param array  $args    wp_die() arguments.
+	 */
+	public function __construct( $message, $args = array() ) {
+		parent::__construct( (string) $message );
+		$this->die_args = (array) $args;
+	}
+}
+
+/**
+ * Thrown by the wp_safe_redirect() stub so a handler test can stop cleanly
+ * where the real code would redirect and exit.
+ */
+class Chip_Test_Redirect_Exception extends Exception {
+
+	/** @var string Redirect target. */
+	public $url = '';
+
+	/**
+	 * Constructor.
+	 *
+	 * @param string $url Redirect target.
+	 */
+	public function __construct( $url ) {
+		parent::__construct( 'redirect: ' . $url );
+		$this->url = $url;
+	}
+}
+
+if ( ! function_exists( 'wp_die' ) ) {
+	/**
+	 * Stub for wp_die(): always throws instead of terminating the test process.
+	 *
+	 * @param string $message Message.
+	 * @param string $title   Title.
+	 * @param array  $args    Arguments, including the HTTP status.
+	 * @return void
+	 * @throws Chip_Test_WpDie_Exception Always.
+	 */
+	function wp_die( $message = '', $title = '', $args = array() ) {
+		throw new Chip_Test_WpDie_Exception( $message, $args );
+	}
+}
+
+if ( ! function_exists( 'wp_safe_redirect' ) ) {
+	/**
+	 * Stub for wp_safe_redirect().
+	 *
+	 * @param string $url Redirect target.
+	 * @return void
+	 * @throws Chip_Test_Redirect_Exception Always.
+	 */
+	function wp_safe_redirect( $url = '' ) {
+		throw new Chip_Test_Redirect_Exception( $url );
+	}
+}
+
+if ( ! function_exists( 'clean_post_cache' ) ) {
+	/**
+	 * Stub for clean_post_cache().
+	 *
+	 * @param int $post_id Post id.
+	 * @return void
+	 */
+	function clean_post_cache( $post_id ) {}
+}
+
+if ( ! function_exists( 'wc_get_order' ) ) {
+	/**
+	 * Stub for wc_get_order(): returns the order registered by the test.
+	 *
+	 * @param int $order_id Order id.
+	 * @return WC_Order|false
+	 */
+	function wc_get_order( $order_id ) {
+		$order = $GLOBALS['__chip_test_order'] ?? false;
+
+		if ( $order && (int) $order->get_id() === (int) $order_id ) {
+			return $order;
+		}
+
+		return false;
+	}
+}
+
+/**
+ * Minimal stand-in for WooCommerce's OrderInternalStatus enum in the test env.
+ */
+class Chip_Test_Order_Internal_Status {
+
+	const PENDING    = 'pending';
+	const ON_HOLD    = 'on-hold';
+	const PROCESSING = 'processing';
+	const COMPLETED  = 'completed';
+	const CANCELLED  = 'cancelled';
+	const FAILED     = 'failed';
+}
+
+if ( ! class_exists( 'Automattic\WooCommerce\Enums\OrderInternalStatus' ) ) {
+	class_alias( 'Chip_Test_Order_Internal_Status', 'Automattic\WooCommerce\Enums\OrderInternalStatus' );
+}
+
 // Load Composer autoloader if available.
 $autoloader = dirname( __DIR__ ) . '/vendor/autoload.php';
 if ( file_exists( $autoloader ) ) {
 	require_once $autoloader;
 }
 
-// Load the GatewayTestCase helper so child test classes can resolve the parent.
 require_once __DIR__ . '/GatewayTestCase.php';
 
 /**
