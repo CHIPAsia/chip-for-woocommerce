@@ -20,7 +20,7 @@ jobs:
 
       - name: Install dependencies and build
         run: |
-          npm install
+          npm ci --no-audit --no-fund
           npm run build
 
       - name: Prepare plugin folder

@@ -32,7 +32,7 @@ jobs:
             cp .wp-env.json ci-build/chip-for-woocommerce/
           fi
           # Install dependencies and build JS assets
-          npm install
+          npm ci --no-audit --no-fund
           npm run build
           # Overlay built artifacts that are gitignored
           mkdir -p ci-build/chip-for-woocommerce/assets/js/frontend
