@@ -1243,7 +1243,35 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 	 * @return string
 	 */
 	protected function read_callback_body() {
-		return file_get_contents( 'php://input' );
+		$max_bytes = 1024 * 1024;
+		$length    = isset( $_SERVER['CONTENT_LENGTH'] ) ? (int) $_SERVER['CONTENT_LENGTH'] : 0;
+
+		if ( $length > $max_bytes ) {
+			wp_die(
+				esc_html__( 'Callback body is too large.', 'chip-for-woocommerce' ),
+				esc_html__( 'Payload Too Large', 'chip-for-woocommerce' ),
+				array( 'response' => 413 )
+			);
+		}
+
+		$handle = fopen( 'php://input', 'rb' );
+		if ( false === $handle ) {
+			return '';
+		}
+
+		$body = stream_get_contents( $handle, $max_bytes + 1 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closing the php://input stream, not a local file.
+		fclose( $handle );
+
+		if ( false === $body || strlen( $body ) > $max_bytes ) {
+			wp_die(
+				esc_html__( 'Callback body is too large.', 'chip-for-woocommerce' ),
+				esc_html__( 'Payload Too Large', 'chip-for-woocommerce' ),
+				array( 'response' => 413 )
+			);
+		}
+
+		return $body;
 	}
 
 	/**
@@ -3703,8 +3731,11 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		/* translators: %s: Transaction ID */
 		$order->add_order_note( sprintf( __( 'Payment Successful. Transaction ID: %s', 'chip-for-woocommerce' ), $payment['id'] ) );
 		// The payment is captured or charged, so a hold-expired marker from an
-		// earlier authorization no longer describes this order.
+		// earlier authorization no longer describes this order. Clear the
+		// capture grant too: a paid order must not offer a second capture.
 		$order->delete_meta_data( '_chip_hold_expired' );
+		$order->delete_meta_data( '_chip_can_void' );
+		$order->delete_meta_data( '_chip_hold_timestamp' );
 		$this->store_purchase_meta( $order, $payment, $order_payment_method );
 		$order->payment_complete( $payment['id'] );
 		$order->save();

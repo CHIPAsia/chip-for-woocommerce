@@ -96,12 +96,31 @@ class Chip_Woocommerce_Capture_Payment {
 			return;
 		}
 
+		// Serialize with the manual capture path and re-check under the lock:
+		// the order may have completed while this hook waited.
+		$gateway->get_lock( $order_id );
+		$order = wc_get_order( $order_id );
+
+		if ( ! $order || 'yes' !== $order->get_meta( '_chip_can_void' ) ) {
+			$gateway->release_lock( $order_id );
+			return;
+		}
+
+		if ( $this->is_hold_expired( $order ) ) {
+			$order->add_order_note( __( 'Auto-capture failed: Authorization has expired (older than 30 days).', 'chip-for-woocommerce' ) );
+			$gateway->release_lock( $order_id );
+			return;
+		}
+
+		$payment_method = $order->get_payment_method();
+
 		// Get purchase ID.
 		$purchase    = $order->get_meta( '_' . $payment_method . '_purchase' );
 		$purchase_id = isset( $purchase['id'] ) ? $purchase['id'] : $order->get_transaction_id();
 
 		if ( ! $purchase_id ) {
 			$order->add_order_note( __( 'Auto-capture failed: Purchase ID not found.', 'chip-for-woocommerce' ) );
+			$gateway->release_lock( $order_id );
 			return;
 		}
 
@@ -111,6 +130,8 @@ class Chip_Woocommerce_Capture_Payment {
 		// Call CHIP API to capture the payment.
 		$chip   = $gateway->api();
 		$result = $chip->capture_payment( $purchase_id, array( 'amount' => $amount_in_cents ) );
+
+		$gateway->release_lock( $order_id );
 
 		if ( is_array( $result ) && isset( $result['id'] ) && 'paid' === $result['status'] ) {
 			// Mark the order as captured before completing it. The status
@@ -435,11 +456,42 @@ class Chip_Woocommerce_Capture_Payment {
 			wp_send_json_error( array( 'message' => __( 'Payment gateway not found.', 'chip-for-woocommerce' ) ) );
 		}
 
+		// Serialize capture per order. Without the lock, two concurrent
+		// requests both pass the _chip_can_void check before either clears it
+		// and the customer's card can be captured twice.
+		$gateway->get_lock( $order_id );
+
+		$order = wc_get_order( $order_id );
+		if ( ! $order ) {
+			$gateway->release_lock( $order_id );
+			wp_send_json_error( array( 'message' => __( 'Order not found.', 'chip-for-woocommerce' ) ) );
+		}
+
+		$payment_method = $order->get_payment_method();
+
+		if ( ! Chip_Woocommerce_Payment_Blocks::is_chip_gateway_id( $payment_method ) ) {
+			$gateway->release_lock( $order_id );
+			wp_send_json_error( array( 'message' => __( 'This order does not use CHIP payment gateway.', 'chip-for-woocommerce' ) ) );
+		}
+
+		// Re-check under the lock: a payment completed while this request
+		// waited must not be captured again.
+		if ( 'yes' !== $order->get_meta( '_chip_can_void' ) || $order->is_paid() ) {
+			$gateway->release_lock( $order_id );
+			wp_send_json_error( array( 'message' => __( 'This order cannot be captured.', 'chip-for-woocommerce' ) ) );
+		}
+
+		if ( $this->is_hold_expired( $order ) ) {
+			$gateway->release_lock( $order_id );
+			wp_send_json_error( array( 'message' => __( 'Authorization has expired. Payments can only be captured within 30 days of authorization.', 'chip-for-woocommerce' ) ) );
+		}
+
 		// Get the purchase ID from order meta using the order's payment method.
 		$purchase    = $order->get_meta( '_' . $payment_method . '_purchase' );
 		$purchase_id = isset( $purchase['id'] ) ? $purchase['id'] : $order->get_transaction_id();
 
 		if ( ! $purchase_id ) {
+			$gateway->release_lock( $order_id );
 			wp_send_json_error( array( 'message' => __( 'Purchase ID not found.', 'chip-for-woocommerce' ) ) );
 		}
 
@@ -449,6 +501,8 @@ class Chip_Woocommerce_Capture_Payment {
 		// Call CHIP API to capture the payment using the correct gateway's API.
 		$chip   = $gateway->api();
 		$result = $chip->capture_payment( $purchase_id, array( 'amount' => $amount_in_cents ) );
+
+		$gateway->release_lock( $order_id );
 
 		if ( is_array( $result ) && isset( $result['id'] ) && 'paid' === $result['status'] ) {
 			// Mark the order as captured before completing it. The status
