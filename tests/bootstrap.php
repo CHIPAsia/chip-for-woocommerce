@@ -1911,6 +1911,9 @@ if ( ! class_exists( 'wpdb' ) ) {
 		 * @return int
 		 */
 		public function get_var( $query ) {
+			if ( false !== stripos( (string) $query, 'GET_LOCK' ) ) {
+				return 1;
+			}
 			return 0;
 		}
 

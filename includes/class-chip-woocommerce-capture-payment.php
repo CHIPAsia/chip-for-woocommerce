@@ -64,6 +64,7 @@ class Chip_Woocommerce_Capture_Payment {
 	 * @param string    $new_status New status.
 	 * @param \WC_Order $order      Order object.
 	 * @return void
+	 * @throws \Throwable When the gateway call fails; the order lock is released first.
 	 */
 	public function maybe_auto_capture_on_status_change( $order_id, $old_status, $new_status, $order ) {
 		// Only process if changing to a paid status.
@@ -103,6 +104,9 @@ class Chip_Woocommerce_Capture_Payment {
 			return;
 		}
 
+		// The object cache may still hold the status and _chip_can_void from
+		// before the lock was acquired.
+		clean_post_cache( $order_id );
 		$order = wc_get_order( $order_id );
 
 		if ( ! $order || 'yes' !== $order->get_meta( '_chip_can_void' ) ) {
@@ -132,8 +136,13 @@ class Chip_Woocommerce_Capture_Payment {
 		$amount_in_cents = (int) round( $order->get_total() * 100 );
 
 		// Call CHIP API to capture the payment.
-		$chip   = $gateway->api();
-		$result = $chip->capture_payment( $purchase_id, array( 'amount' => $amount_in_cents ) );
+		$chip = $gateway->api();
+		try {
+			$result = $chip->capture_payment( $purchase_id, array( 'amount' => $amount_in_cents ) );
+		} catch ( \Throwable $e ) {
+			$gateway->release_lock( $order_id );
+			throw $e;
+		}
 
 		if ( is_array( $result ) && isset( $result['id'] ) && 'paid' === $result['status'] ) {
 			// Mark the order as captured before completing it. The status
@@ -410,6 +419,7 @@ class Chip_Woocommerce_Capture_Payment {
 	 * Handle Capture payment AJAX request.
 	 *
 	 * @return void
+	 * @throws \Throwable When the gateway call fails; the order lock is released first.
 	 */
 	public function ajax_capture_payment() {
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Nonce is verified below.
@@ -467,6 +477,9 @@ class Chip_Woocommerce_Capture_Payment {
 			wp_send_json_error( array( 'message' => __( 'Another capture request is already running for this order. Please try again.', 'chip-for-woocommerce' ) ) );
 		}
 
+		// The object cache may still hold the status and _chip_can_void from
+		// before the lock was acquired.
+		clean_post_cache( $order_id );
 		$order = wc_get_order( $order_id );
 		if ( ! $order ) {
 			$gateway->release_lock( $order_id );
@@ -505,8 +518,13 @@ class Chip_Woocommerce_Capture_Payment {
 		$amount_in_cents = (int) round( $order->get_total() * 100 );
 
 		// Call CHIP API to capture the payment using the correct gateway's API.
-		$chip   = $gateway->api();
-		$result = $chip->capture_payment( $purchase_id, array( 'amount' => $amount_in_cents ) );
+		$chip = $gateway->api();
+		try {
+			$result = $chip->capture_payment( $purchase_id, array( 'amount' => $amount_in_cents ) );
+		} catch ( \Throwable $e ) {
+			$gateway->release_lock( $order_id );
+			throw $e;
+		}
 
 		if ( is_array( $result ) && isset( $result['id'] ) && 'paid' === $result['status'] ) {
 			// Mark the order as captured before completing it. The status

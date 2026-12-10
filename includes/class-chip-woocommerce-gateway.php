@@ -930,7 +930,19 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			exit;
 		}
 
-		$this->get_lock( $payment_id );
+		$lock_id = absint( isset( $payment['reference'] ) ? $payment['reference'] : 0 );
+
+		if ( 0 === $lock_id ) {
+			$lock_id = absint( crc32( (string) $payment_id ) );
+		}
+
+		if ( ! $this->get_lock( $lock_id ) ) {
+			wp_die(
+				esc_html__( 'Another request is processing this payment method. Please try again.', 'chip-for-woocommerce' ),
+				'',
+				array( 'response' => 503 )
+			);
+		}
 
 		if ( $this->store_recurring_token( $payment, $payment['reference'] ) ) {
 			wc_add_notice( __( 'Payment method successfully added.', 'chip-for-woocommerce' ) );
@@ -939,7 +951,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			wc_add_notice( __( 'Unable to add payment method to your account.', 'chip-for-woocommerce' ), 'error' );
 		}
 
-		$this->release_lock( $payment_id );
+		$this->release_lock( $lock_id );
 
 		wp_safe_redirect( wc_get_account_endpoint_url( 'payment-methods' ) );
 		exit;
@@ -964,7 +976,13 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 
 		$this->api()->log_info( 'received callback for Order ID: ' . $order_id );
 
-		$this->get_lock( $order_id );
+		if ( ! $this->get_lock( $order_id ) ) {
+			wp_die(
+				esc_html__( 'Another request is processing this order. Please retry.', 'chip-for-woocommerce' ),
+				'',
+				array( 'response' => 503 )
+			);
+		}
 
 		// Clear post cache to ensure fresh data is retrieved when object cache is configured.
 		// Note: This covers legacy order storage (posts table). For HPOS (High-Performance Order
@@ -1696,7 +1714,9 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 
 		// The same per-order lock the callback takes, so a double click cannot
 		// complete the order twice.
-		$this->get_lock( $order_id );
+		if ( ! $this->get_lock( $order_id ) ) {
+			return new WP_Error( 'chip_lock_busy', __( 'Another request is processing this order. Please try again.', 'chip-for-woocommerce' ) );
+		}
 
 		try {
 			// Read the payment from the gateway. The stored payload is the purchase
@@ -3398,7 +3418,11 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			return;
 		}
 
-		$this->get_lock( $renewal_order_id );
+		if ( ! $this->get_lock( $renewal_order_id ) ) {
+			$renewal_order->update_status( 'failed' );
+			$renewal_order->add_order_note( __( 'Automatic charge skipped: another request is processing this order.', 'chip-for-woocommerce' ) );
+			return;
+		}
 
 		$charge_payment = $chip->charge_payment( $payment['id'], array( 'recurring_token' => $token->get_token() ) );
 
@@ -3829,7 +3853,9 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 	 * @return void
 	 */
 	public function check_order_status( $purchase_id, $order_id, $attempt ) {
-		$this->get_lock( $order_id );
+		if ( ! $this->get_lock( $order_id ) ) {
+			return;
+		}
 
 		// Clear post cache to ensure fresh data is retrieved when object cache is configured.
 		// Note: This covers legacy order storage (posts table). For HPOS (High-Performance Order
@@ -4864,13 +4890,21 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			exit;
 		}
 
-		$this->get_lock( $payment_id );
+		$lock_id = $subscription_id;
+
+		if ( ! $this->get_lock( $lock_id ) ) {
+			wp_die(
+				esc_html__( 'Another request is processing this subscription. Please try again.', 'chip-for-woocommerce' ),
+				'',
+				array( 'response' => 503 )
+			);
+		}
 
 		$purchase_check = $this->validate_payment_method_change_purchase( $payment, $subscription_id, $payment_id );
 
 		if ( is_wp_error( $purchase_check ) ) {
 			$this->log_order_info( 'payment method change rejected: ' . $purchase_check->get_error_message(), $subscription );
-			$this->release_lock( $payment_id );
+			$this->release_lock( $lock_id );
 			wp_die( esc_html( $purchase_check->get_error_message() ), '', array( 'response' => 400 ) );
 		}
 
@@ -4878,7 +4912,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 
 		if ( is_wp_error( $reference_check ) ) {
 			$this->log_order_info( 'payment method change rejected: ' . $reference_check->get_error_message(), $subscription );
-			$this->release_lock( $payment_id );
+			$this->release_lock( $lock_id );
 			wp_die( esc_html( $reference_check->get_error_message() ), '', array( 'response' => 400 ) );
 		}
 
@@ -4914,7 +4948,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			}
 		}
 
-		$this->release_lock( $payment_id );
+		$this->release_lock( $lock_id );
 
 		wp_safe_redirect( $subscription->get_view_order_url() );
 		exit;
@@ -5868,7 +5902,11 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			return;
 		}
 
-		$this->get_lock( $order->get_id() );
+		if ( ! $this->get_lock( $order->get_id() ) ) {
+			$order->update_status( 'failed' );
+			$order->add_order_note( __( 'Pre-order charge skipped: another request is processing this order.', 'chip-for-woocommerce' ) );
+			return;
+		}
 
 		$charge_payment = $chip->charge_payment( $payment['id'], array( 'recurring_token' => $token->get_token() ) );
 
