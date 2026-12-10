@@ -1020,6 +1020,17 @@ if ( ! class_exists( 'WP_Error' ) ) {
 			}
 			return '';
 		}
+
+		/**
+		 * Stub for WP_Error::get_error_code().
+		 *
+		 * @return string
+		 */
+		public function get_error_code() {
+			$codes = array_keys( $this->errors );
+
+			return $codes ? $codes[0] : '';
+		}
 	}
 }
 
@@ -1244,11 +1255,30 @@ if ( ! function_exists( 'current_user_can' ) ) {
 	/**
 	 * Stub for current_user_can(). Driven by a test global.
 	 *
+	 * The calls are recorded in `__chip_test_current_user_can_calls` so a test
+	 * can assert which capability and object were asked about; answering from a
+	 * single global for every capability would let a wrong capability pass.
+	 *
 	 * @param string $capability Capability.
+	 * @param mixed  $object_id  Optional object the capability is checked against.
 	 * @return bool
 	 */
-	function current_user_can( $capability ) {
+	function current_user_can( $capability, $object_id = null ) {
+		$GLOBALS['__chip_test_current_user_can_calls'][] = array( $capability, $object_id );
+
 		return $GLOBALS['__chip_test_can_edit_orders'] ?? false;
+	}
+}
+
+if ( ! function_exists( 'wcs_is_subscription' ) ) {
+	/**
+	 * Stub for wcs_is_subscription(). Driven by a test global.
+	 *
+	 * @param int $id Object ID.
+	 * @return bool
+	 */
+	function wcs_is_subscription( $id ) {
+		return $GLOBALS['__chip_test_is_subscription'] ?? false;
 	}
 }
 

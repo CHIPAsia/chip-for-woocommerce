@@ -2219,6 +2219,16 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		if ( isset( $_GET['change_payment_method'] ) ) {
 			$subscription_id = absint( $_GET['change_payment_method'] );
 			if ( $subscription_id > 0 && function_exists( 'wcs_is_subscription' ) && wcs_is_subscription( $subscription_id ) ) {
+				// The subscription id comes from the query string and the order
+				// being paid is a different object, so the customer has to be
+				// allowed to change that subscription's payment method.
+				if ( ! current_user_can( 'edit_shop_subscription_payment_method', $subscription_id ) ) {
+					wc_add_notice( __( 'You are not allowed to change the payment method of this subscription.', 'chip-for-woocommerce' ), 'error' );
+					$this->api()->log_error( 'payment method change refused, the current user may not edit subscription ' . $subscription_id );
+
+					return array( 'result' => 'failure' );
+				}
+
 				return $this->process_payment_method_change( $subscription_id );
 			}
 		}
@@ -2661,30 +2671,120 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 
 		$result = $chip->refund_payment( $order->get_transaction_id(), $params );
 
-		if ( is_wp_error( $result ) || isset( $result['__all__'] ) ) {
-			$error_messages = array_map(
-				function ( $error ) {
-					return isset( $error['message'] ) ? $error['message'] : '';
-				},
-				$result['__all__']
-			);
-			$error_details  = implode( '; ', array_filter( $error_messages ) );
+		if ( is_wp_error( $result ) ) {
+			$chip->log_error( 'refund request failed: ' . $result->get_error_message() . ': ' . $order->get_order_number() );
+
+			return new WP_Error( 'chip_refund_failed', $result->get_error_message() );
+		}
+
+		// Chip_Woocommerce_API::call() returns null, not WP_Error, when the
+		// request produced no readable body: a timeout, a connection failure or
+		// a response that is not JSON. The refund may still have been executed,
+		// so the order says so instead of reporting a completed refund.
+		if ( ! is_array( $result ) ) {
+			$order->add_order_note( __( 'Refund not confirmed: the payment gateway did not answer. Check the payment in the gateway before retrying.', 'chip-for-woocommerce' ) );
+			$chip->log_error( 'refund not confirmed, no usable response: ' . $order->get_order_number() );
+
+			return new WP_Error( 'chip_refund_unconfirmed', __( 'Refund not confirmed. The payment gateway did not answer; check the payment before retrying.', 'chip-for-woocommerce' ) );
+		}
+
+		if ( isset( $result['__all__'] ) ) {
+			$error_details = $this->refund_error_details( $result['__all__'] );
 			$chip->log_error( $error_details . ': ' . $order->get_order_number() );
-			return new WP_Error( 'error', $error_details );
+
+			if ( '' === $error_details ) {
+				$error_details = __( 'Refund failed.', 'chip-for-woocommerce' );
+			}
+
+			return new WP_Error( 'chip_refund_rejected', $error_details );
 		}
 
 		$this->log_order_info( 'refund result: ' . wc_print_r( $result, true ), $order );
-		switch ( strtolower( $result['status'] ?? 'failed' ) ) {
+
+		$status    = isset( $result['status'] ) && is_scalar( $result['status'] ) ? strtolower( (string) $result['status'] ) : '';
+		$refund_id = isset( $result['id'] ) && is_scalar( $result['id'] ) ? (string) $result['id'] : '';
+
+		switch ( $status ) {
 			case 'success':
-				$refund_amount = round( $result['payment']['amount'] / 100, 2 ) . $result['payment']['currency'];
+			case 'refunded':
+				// The gateway answers with the refund Payment: amount and
+				// currency describe the refund, not the purchase.
+				$refunded_amount   = isset( $result['payment']['amount'] ) ? round( (float) $result['payment']['amount'] / 100, 2 ) : round( (float) $amount, 2 );
+				$refunded_currency = isset( $result['payment']['currency'] ) ? (string) $result['payment']['currency'] : $order->get_currency();
+
 				$order->add_order_note(
 					/* translators: %1$s: Refund amount with currency, %2$s: Refund ID */
-					sprintf( __( 'Refunded %1$s - Refund ID: %2$s', 'chip-for-woocommerce' ), $refund_amount, $result['id'] )
+					sprintf( __( 'Refunded %1$s - Refund ID: %2$s', 'chip-for-woocommerce' ), $refunded_amount . ' ' . $refunded_currency, $refund_id )
 				);
+
+				return true;
+
+			case 'pending_refund':
+				// The gateway accepted the refund and is still settling it. Reporting
+				// a failure here invites a second refund, so the note carries the
+				// refund id and says not to retry.
+				$order->add_order_note(
+					/* translators: %s: Refund ID */
+					sprintf( __( 'Refund pending at the gateway - Refund ID: %s. Do not retry this refund.', 'chip-for-woocommerce' ), $refund_id )
+				);
+
 				return true;
 		}
 
-		return true;
+		$chip->log_error( 'refund status ' . ( '' !== $status ? $status : 'unknown' ) . ': ' . $order->get_order_number() );
+		$order->add_order_note(
+			sprintf(
+				/* translators: 1: status the gateway answered with, 2: Refund ID */
+				__( 'Refund failed: the payment gateway answered with status "%1$s". Refund ID: %2$s', 'chip-for-woocommerce' ),
+				'' !== $status ? $status : 'unknown',
+				'' !== $refund_id ? $refund_id : __( 'none', 'chip-for-woocommerce' )
+			)
+		);
+
+		return new WP_Error(
+			'chip_refund_failed',
+			sprintf(
+				/* translators: %s: status the gateway answered with */
+				__( 'Refund failed. The payment gateway answered with status "%s".', 'chip-for-woocommerce' ),
+				'' !== $status ? $status : 'unknown'
+			)
+		);
+	}
+
+	/**
+	 * Flatten the gateway's error payload into one line.
+	 *
+	 * The API answers validation problems with `__all__` holding entries shaped
+	 * like `array( 'message' => '...' )`. Anything else in there is skipped
+	 * rather than mapped, so a non-array payload cannot raise a warning while a
+	 * refund is being reported.
+	 *
+	 * @param mixed $errors Error payload from the gateway.
+	 * @return string Messages joined with '; ', or '' when none could be read.
+	 */
+	private function refund_error_details( $errors ) {
+		if ( is_scalar( $errors ) ) {
+			return (string) $errors;
+		}
+
+		if ( ! is_array( $errors ) ) {
+			return '';
+		}
+
+		$messages = array();
+
+		foreach ( $errors as $error ) {
+			if ( is_array( $error ) && isset( $error['message'] ) && is_scalar( $error['message'] ) ) {
+				$messages[] = (string) $error['message'];
+				continue;
+			}
+
+			if ( is_scalar( $error ) ) {
+				$messages[] = (string) $error;
+			}
+		}
+
+		return implode( '; ', array_filter( $messages ) );
 	}
 
 	/**
