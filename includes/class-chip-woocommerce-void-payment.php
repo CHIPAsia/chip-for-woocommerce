@@ -91,7 +91,12 @@ class Chip_Woocommerce_Void_Payment {
 
 		// Don't void if hold has expired.
 		if ( $this->is_hold_expired( $order ) ) {
-			$order->add_order_note( __( 'Auto-void failed: Authorization has expired (older than 30 days).', 'chip-for-woocommerce' ) );
+			// Make the stuck state explicit: the order may now be cancelled
+			// while the authorization is still reserved at the gateway, and
+			// no button in this plugin can release it any more.
+			$order->update_meta_data( '_chip_hold_expired', 'yes' );
+			$order->save();
+			$order->add_order_note( __( 'Auto-void skipped: the authorization is older than 30 days and can no longer be released from this plugin. The order was left as cancelled; release the authorized amount in the payment gateway if it is still reserved.', 'chip-for-woocommerce' ) );
 			return;
 		}
 
@@ -159,6 +164,13 @@ class Chip_Woocommerce_Void_Payment {
 	 * @return bool True if expired, false otherwise.
 	 */
 	private function is_hold_expired( $order ) {
+		// A previous attempt already recorded that this hold has passed the
+		// gateway's 30-day window. Keep treating it as expired even if the
+		// original timestamp was never stored.
+		if ( 'yes' === (string) $order->get_meta( '_chip_hold_expired' ) ) {
+			return true;
+		}
+
 		$hold_timestamp = $order->get_meta( '_chip_hold_timestamp' );
 
 		if ( empty( $hold_timestamp ) ) {
@@ -220,6 +232,7 @@ class Chip_Woocommerce_Void_Payment {
 			<button type="button" class="button chip-void-payment chip-void-expired" disabled title="<?php esc_attr_e( 'Authorization expired after 30 days', 'chip-for-woocommerce' ); ?>">
 				<?php esc_html_e( 'Void Expired', 'chip-for-woocommerce' ); ?>
 			</button>
+			<p class="description"><?php esc_html_e( 'The authorization is older than 30 days. Release the authorized amount in the payment gateway; this order may already be cancelled.', 'chip-for-woocommerce' ); ?></p>
 			<?php
 			return;
 		}

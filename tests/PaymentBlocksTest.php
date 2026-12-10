@@ -106,6 +106,59 @@ class PaymentBlocksTest extends GatewayTestCase {
 	}
 
 	/**
+	 * A failed settings write must not leave a registered block behind: an
+	 * entry without settings has an empty whitelist, which CHIP reads as
+	 * "allow every method".
+	 *
+	 * @return void
+	 */
+	public function test_add_block_does_not_register_when_settings_write_fails() {
+		$GLOBALS['__chip_test_fail_option_update_prefix'] = 'woocommerce_chip_block_';
+
+		try {
+			$result = Chip_Woocommerce_Payment_Blocks::add_block(
+				'ewallet',
+				array( 'methods' => array( 'razer_grabpay' ) )
+			);
+		} finally {
+			unset( $GLOBALS['__chip_test_fail_option_update_prefix'] );
+		}
+
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( array(), Chip_Woocommerce_Payment_Blocks::get_blocks() );
+	}
+
+	/**
+	 * A failed registry write must remove the settings row written first, so
+	 * no orphan settings are left behind.
+	 *
+	 * @return void
+	 */
+	public function test_add_block_removes_settings_when_registry_write_fails() {
+		$GLOBALS['__chip_test_fail_option_update'] = Chip_Woocommerce_Payment_Blocks::OPTION;
+
+		try {
+			$result = Chip_Woocommerce_Payment_Blocks::add_block(
+				'ewallet',
+				array( 'methods' => array( 'razer_grabpay' ) )
+			);
+		} finally {
+			unset( $GLOBALS['__chip_test_fail_option_update'] );
+		}
+
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( array(), Chip_Woocommerce_Payment_Blocks::get_blocks() );
+
+		$orphans = array_filter(
+			array_keys( $GLOBALS['__chip_test_options'] ),
+			static function ( $key ) {
+				return 0 === strpos( $key, 'woocommerce_chip_block_' );
+			}
+		);
+		$this->assertSame( array(), array_values( $orphans ) );
+	}
+
+	/**
 	 * Every id test in the plugin goes through one helper: standard blocks
 	 * ("wc_gateway_chip*") and created blocks ("chip_block_*") are both CHIP.
 	 *

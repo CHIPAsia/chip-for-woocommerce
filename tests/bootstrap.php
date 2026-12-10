@@ -1481,6 +1481,15 @@ if ( ! class_exists( 'WC_Data_Store' ) ) {
  */
 if ( ! function_exists( 'update_option' ) ) {
 	function update_option( $key, $value ) {
+		// Tests can simulate a storage failure for one option key or prefix.
+		if ( isset( $GLOBALS['__chip_test_fail_option_update'] ) && $GLOBALS['__chip_test_fail_option_update'] === $key ) {
+			return false;
+		}
+
+		if ( isset( $GLOBALS['__chip_test_fail_option_update_prefix'] ) && 0 === strpos( $key, $GLOBALS['__chip_test_fail_option_update_prefix'] ) ) {
+			return false;
+		}
+
 		$GLOBALS['__chip_test_options'][ $key ] = $value;
 		return true;
 	}
