@@ -141,6 +141,7 @@ class CallbackHandlerTest extends PHPUnit\Framework\TestCase {
 	protected function tearDown(): void {
 		unset(
 			$_GET['id'],
+			$_GET['key'],
 			$_SERVER['HTTP_X_SIGNATURE'],
 			$GLOBALS['__chip_test_order'],
 			$GLOBALS['__chip_test_public_pem'],
@@ -304,6 +305,49 @@ class CallbackHandlerTest extends PHPUnit\Framework\TestCase {
 
 		$this->assertSame( 'processing', $this->order->get_status() );
 		$this->assertSame( 'purchase-earlier', $this->order->get_transaction_id() );
+	}
+
+	/**
+	 * An unsigned return for an order that never recorded a purchase is a retry,
+	 * not a WordPress error page: the customer goes back to the pay page and the
+	 * order is left alone.
+	 *
+	 * @return void
+	 */
+	public function test_unsigned_return_without_a_purchase_sends_the_customer_back_to_pay() {
+		$this->order->delete_meta_data( '_wc_gateway_chip_purchase' );
+		$this->order->delete_meta_data( '_wc_gateway_chip_purchase_ids' );
+		$_GET['key'] = 'wc_order_' . self::ORDER_ID;
+
+		try {
+			$this->deliver( array(), false );
+			$this->fail( 'The handler did not redirect.' );
+		} catch ( Chip_Test_Redirect_Exception $e ) {
+			$this->assertStringContainsString( 'order-pay', $e->url );
+		}
+
+		$this->assertSame( 'pending', $this->order->get_status() );
+		$this->assertFalse( $this->order->is_paid() );
+	}
+
+	/**
+	 * The same return for an order that is already paid goes to the thank-you
+	 * page instead of asking the customer to pay again.
+	 *
+	 * @return void
+	 */
+	public function test_unsigned_return_for_a_paid_order_goes_to_the_thank_you_page() {
+		$this->order->delete_meta_data( '_wc_gateway_chip_purchase' );
+		$this->order->delete_meta_data( '_wc_gateway_chip_purchase_ids' );
+		$this->order->update_status( 'processing' );
+		$_GET['key'] = 'wc_order_' . self::ORDER_ID;
+
+		try {
+			$this->deliver( array(), false );
+			$this->fail( 'The handler did not redirect.' );
+		} catch ( Chip_Test_Redirect_Exception $e ) {
+			$this->assertStringNotContainsString( 'order-pay', $e->url );
+		}
 	}
 
 	/**
