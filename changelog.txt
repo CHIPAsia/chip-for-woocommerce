@@ -1,5 +1,8 @@
 == Changelog ==
 
+= 2.2.2 2026-12-10 =
+* Fixed - Saved card selection in the subscription change payment method form is now validated against the subscription's customer.
+
 = 2.2.1 2026-12-02 =
 * Compatibility - Tested up to WooCommerce 11.3, WordPress 7.2 (RC4 verified) and PHP 8.6; no code changes.
 
