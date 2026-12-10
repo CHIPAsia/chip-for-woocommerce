@@ -3,7 +3,7 @@ Contributors: chipasia, wanzulnet, awisqirani, amirulazreen
 Tags: chip
 Requires at least: 6.3
 Tested up to: 7.2
-Stable tag: 2.2.4
+Stable tag: 2.2.5
 Requires PHP: 7.4
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -61,6 +61,18 @@ Integrate your WooCommerce site with CHIP as documented in our [API Documentatio
 13. Site Health integration - Verify CHIP API connection status in WordPress Site Health.
 
 == Changelog ==
+
+= 2.2.5 2026-12-10 =
+* Fixed - A return from the payment page that the payment gateway did not sign now has to prove it owns the order: the logged-in customer, the checkout session, or the order key. An order id alone can no longer open another customer's order-received page or change its status.
+* Fixed - Returning from the payment page for an order that never recorded a payment now goes back to the pay page, or to the order-received page when the order is already paid, instead of showing a WordPress error page.
+* Fixed - The payment description on the Blocks checkout is sanitized before it is rendered, so markup stored as entities cannot execute in a shopper's browser.
+* Fixed - A payment that can still be paid (due or pending) no longer marks a pending order as failed; only an expired, cancelled, blocked or overdue purchase does.
+* Fixed - Two concurrent capture requests can no longer capture the same authorization twice, and a capture is not attempted while another request holds the order.
+* Fixed - Debug logs, error reports and the saved-card order notes no longer contain card data, payment tokens or customer contact details.
+* Fixed - A payment callback larger than 1 MB is rejected before it is buffered.
+* Changed - Changing a subscription's saved card from the order screen now requires the manage_woocommerce capability, like the payment settings screens, instead of edit_shop_orders alone.
+* Changed - The public bank-list endpoint only calls the bank API when its three-minute cache has expired, and those refreshes are rate limited per caller so a busy checkout is never throttled.
+* Changed - Test and release workflows pin every action to an exact version and request only the permissions each job needs.
 
 = 2.2.4 2026-12-10 =
 * Fixed - Changing the saved card or payment method of a subscription now has to match a purchase this store recorded for that subscription, so a payment started elsewhere cannot be used to authorise the change.
