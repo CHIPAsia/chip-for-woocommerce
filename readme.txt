@@ -3,7 +3,7 @@ Contributors: chipasia, wanzulnet, awisqirani, amirulazreen
 Tags: chip
 Requires at least: 6.3
 Tested up to: 7.2
-Stable tag: 2.2.3
+Stable tag: 2.2.4
 Requires PHP: 7.4
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -61,6 +61,15 @@ Integrate your WooCommerce site with CHIP as documented in our [API Documentatio
 13. Site Health integration - Verify CHIP API connection status in WordPress Site Health.
 
 == Changelog ==
+
+= 2.2.4 2026-12-10 =
+* Fixed - Changing the saved card or payment method of a subscription now has to match a purchase this store recorded for that subscription, so a payment started elsewhere cannot be used to authorise the change.
+* Fixed - Accepting a mismatched payment now reads the payment back from the payment gateway and only completes an order when that payment is paid, so an order is no longer completed from the payload that created the purchase. The order notes the amount and currency received against the order total and currency.
+* Fixed - A capture that succeeds at the payment gateway but cannot be marked paid on the order is now logged and reported once, instead of leaving two order notes that contradict each other.
+* Fixed - An expired-authorisation marker is cleared when the order is authorised again or when the payment completes, so the order stops reading as expired.
+* Fixed - Creating a payment method block on the CHIP Payment Methods screen is now all-or-nothing: a partial write is rolled back instead of leaving a block that cannot be edited or removed.
+* Changed - Accepting a mismatched payment now requires the manage_woocommerce capability, because it marks an order paid for an amount the customer was not charged.
+* Changed - Build and release workflows install JavaScript dependencies from the committed package-lock.json, so a build is reproducible.
 
 = 2.2.3 2026-12-10 =
 * Fixed - Saved card selection in the subscription change payment method form is now validated against the subscription's customer.
