@@ -147,6 +147,8 @@ if ( ! function_exists( 'add_filter' ) ) {
 	 * @return true
 	 */
 	function add_filter( $tag, $callback, $priority = 10, $accepted_args = 1 ) {
+		$GLOBALS['__chip_test_filters'][ $tag ][ $priority ][] = $callback;
+
 		return true;
 	}
 }
@@ -922,6 +924,19 @@ if ( ! function_exists( 'apply_filters' ) ) {
 	 * @return mixed
 	 */
 	function apply_filters( $tag, $value, ...$args ) {
+		if ( empty( $GLOBALS['__chip_test_filters'][ $tag ] ) ) {
+			return $value;
+		}
+
+		$hooks = $GLOBALS['__chip_test_filters'][ $tag ];
+		ksort( $hooks );
+
+		foreach ( $hooks as $callbacks ) {
+			foreach ( $callbacks as $callback ) {
+				$value = call_user_func_array( $callback, array_merge( array( $value ), $args ) );
+			}
+		}
+
 		return $value;
 	}
 }

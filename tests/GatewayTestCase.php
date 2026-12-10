@@ -118,6 +118,7 @@ abstract class GatewayTestCase extends PHPUnit\Framework\TestCase {
 	 */
 	protected function setUp(): void {
 		parent::setUp();
+		$GLOBALS['__chip_test_filters']                   = array();
 		$GLOBALS['__chip_test_transients']                = array();
 		$GLOBALS['__chip_test_options']                   = array();
 		$GLOBALS['__chip_test_notices']                   = array();
