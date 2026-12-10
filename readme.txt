@@ -3,7 +3,7 @@ Contributors: chipasia, wanzulnet, awisqirani, amirulazreen
 Tags: chip
 Requires at least: 6.3
 Tested up to: 7.2
-Stable tag: 2.2.2
+Stable tag: 2.2.3
 Requires PHP: 7.4
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -62,8 +62,12 @@ Integrate your WooCommerce site with CHIP as documented in our [API Documentatio
 
 == Changelog ==
 
-= 2.2.2 2026-12-10 =
+= 2.2.3 2026-12-10 =
 * Fixed - Saved card selection in the subscription change payment method form is now validated against the subscription's customer.
+* Fixed - A payment callback is now matched to the order it completes: only that order's own purchase, or one of its earlier payment attempts, is accepted, and the paid amount and currency are checked before the order is completed.
+* Fixed - Starting a payment method change for a subscription now requires permission to change that subscription.
+* Fixed - A refund that the payment gateway does not confirm is now reported as failed in WooCommerce instead of being recorded as completed.
+* Added - The chip_<gateway id>_payment_matches_order_amount filter lets an integration that changes the amount or currency of a purchase, such as a currency converter, confirm the figures it sent, so those orders are completed instead of being left on hold.
 
 [See changelog for all versions](https://raw.githubusercontent.com/CHIPAsia/chip-for-woocommerce/main/changelog.txt).
 
@@ -120,7 +124,7 @@ Navigate to WooCommerce > Orders, open the order, and click the "Capture Payment
 
 = Does this work with WooCommerce Subscriptions? =
 
-Yes! CHIP for WooCommerce supports WooCommerce Subscriptions with automatic recurring payments using saved cards.
+Yes! CHIP for WooCommerce supports WooCommerce Subscriptions with automatic recurring payments using saved cards. Tested with WooCommerce Subscriptions 9.5.0, WooCommerce 11.3.1, WordPress 7.2 and PHP 8.6.
 
 = Does this work with WooCommerce Pre-Orders? =
 
