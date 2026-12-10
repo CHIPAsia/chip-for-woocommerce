@@ -125,6 +125,7 @@ class Chip_Woocommerce_Capture_Payment {
 			try {
 				$gateway->payment_complete( $order, $result );
 			} catch ( \Throwable $e ) {
+				$gateway->api()->log_error( 'auto-capture completion failed: ' . get_class( $e ) . ': ' . $e->getMessage() . ' Purchase ID: ' . $purchase_id );
 				/* translators: 1: error message, 2: Purchase ID */
 				$order->add_order_note( sprintf( __( 'Payment auto-captured at the gateway, but the order could not be marked paid: %1$s. Set the order status manually. Purchase ID: %2$s.', 'chip-for-woocommerce' ), $e->getMessage(), $purchase_id ) );
 				$order->save();
@@ -347,8 +348,9 @@ class Chip_Woocommerce_Capture_Payment {
 			wp_send_json_error( array( 'message' => __( 'Security check failed.', 'chip-for-woocommerce' ) ) );
 		}
 
-		// Check user capability.
-		if ( ! current_user_can( 'edit_shop_orders' ) ) {
+		// This marks an order paid for an amount the customer was not charged, so it
+		// needs the capability that manages the store, not only order editing.
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
 			wp_send_json_error( array( 'message' => __( 'You do not have permission to perform this action.', 'chip-for-woocommerce' ) ) );
 		}
 
@@ -464,14 +466,17 @@ class Chip_Woocommerce_Capture_Payment {
 				$gateway->payment_complete( $order, $result );
 			} catch ( \Throwable $e ) {
 				$order_marked_paid = false;
+				$gateway->api()->log_error( 'capture completion failed: ' . get_class( $e ) . ': ' . $e->getMessage() . ' Purchase ID: ' . $purchase_id );
 				/* translators: 1: error message, 2: Purchase ID */
 				$order->add_order_note( sprintf( __( 'Payment captured at the gateway, but the order could not be marked paid: %1$s. Set the order status manually. Purchase ID: %2$s.', 'chip-for-woocommerce' ), $e->getMessage(), $purchase_id ) );
 				$order->save();
 			}
 
-			/* translators: %s: Purchase ID */
-			$order->add_order_note( sprintf( __( 'Payment captured manually by admin. Purchase ID: %s.', 'chip-for-woocommerce' ), $purchase_id ) );
-			$order->save();
+			if ( $order_marked_paid ) {
+				/* translators: %s: Purchase ID */
+				$order->add_order_note( sprintf( __( 'Payment captured manually by admin. Purchase ID: %s.', 'chip-for-woocommerce' ), $purchase_id ) );
+				$order->save();
+			}
 
 			wp_send_json_success(
 				array(

@@ -1826,6 +1826,122 @@ if ( ! class_exists( 'Automattic\WooCommerce\Enums\OrderInternalStatus' ) ) {
 	class_alias( 'Chip_Test_Order_Internal_Status', 'Automattic\WooCommerce\Enums\OrderInternalStatus' );
 }
 
+if ( ! class_exists( 'wpdb' ) ) {
+	/**
+	 * Minimal $wpdb stub. Only the calls the gateway makes outside a request
+	 * (the per-order named lock) are needed.
+	 */
+	class wpdb {
+
+		/** @var string Table prefix. */
+		public $prefix = 'wp_';
+
+		/** @var string Posts table. */
+		public $posts = 'wp_posts';
+
+		/**
+		 * Stub for prepare().
+		 *
+		 * @param string $query Query with placeholders.
+		 * @param mixed  ...$args Values.
+		 * @return string
+		 */
+		public function prepare( $query, ...$args ) {
+			return $query;
+		}
+
+		/**
+		 * Stub for query().
+		 *
+		 * @param string $query Query.
+		 * @return int
+		 */
+		public function query( $query ) {
+			return 1;
+		}
+
+		/**
+		 * Stub for get_var().
+		 *
+		 * @param string $query Query.
+		 * @return int
+		 */
+		public function get_var( $query ) {
+			return 0;
+		}
+
+		/**
+		 * Stub for get_results().
+		 *
+		 * @param string $query Query.
+		 * @return array
+		 */
+		public function get_results( $query ) {
+			return array();
+		}
+	}
+}
+
+if ( ! isset( $GLOBALS['wpdb'] ) ) {
+	$GLOBALS['wpdb'] = new wpdb();
+}
+
+if ( ! function_exists( 'get_user_by' ) ) {
+	/**
+	 * Stub for get_user_by(). Any positive id resolves to a user object.
+	 *
+	 * @param string $field Field name.
+	 * @param mixed  $value Value.
+	 * @return object|false
+	 */
+	function get_user_by( $field, $value ) {
+		if ( 'id' === $field && (int) $value > 0 ) {
+			return (object) array(
+				'ID'           => (int) $value,
+				'display_name' => 'admin',
+			);
+		}
+
+		return false;
+	}
+}
+
+if ( ! function_exists( 'get_user_meta' ) ) {
+	/**
+	 * Stub for get_user_meta(). Backed by `__chip_test_user_meta`.
+	 *
+	 * @param int    $user_id User id.
+	 * @param string $key     Meta key.
+	 * @param bool   $single  Whether to return a single value.
+	 * @return mixed
+	 */
+	function get_user_meta( $user_id, $key = '', $single = false ) {
+		$store = $GLOBALS['__chip_test_user_meta'] ?? array();
+
+		if ( '' === $key ) {
+			return $store[ $user_id ] ?? array();
+		}
+
+		return $store[ $user_id ][ $key ] ?? '';
+	}
+}
+
+if ( ! function_exists( 'update_user_meta' ) ) {
+	/**
+	 * Stub for update_user_meta(). Backed by `__chip_test_user_meta`.
+	 *
+	 * @param int    $user_id User id.
+	 * @param string $key     Meta key.
+	 * @param mixed  $value   Value.
+	 * @return bool
+	 */
+	function update_user_meta( $user_id, $key, $value ) {
+		$GLOBALS['__chip_test_user_meta'][ $user_id ][ $key ] = $value;
+
+		return true;
+	}
+}
+
 // Load Composer autoloader if available.
 $autoloader = dirname( __DIR__ ) . '/vendor/autoload.php';
 if ( file_exists( $autoloader ) ) {

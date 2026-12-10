@@ -1077,6 +1077,11 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			$this->log_order_info( 'payment preauthorized (RM0 authorization). Purchase ID: ' . $payment['id'], $order );
 		} elseif ( 'hold' === $payment['status'] ) {
 			// Handle hold payments (delayed capture with actual payment amount).
+
+			// A fresh authorization means the hold is valid again, even when the order
+			// is already on-hold, so the expired marker must not survive it.
+			$order->delete_meta_data( '_chip_hold_expired' );
+
 			if ( $payment['is_recurring_token'] || ! empty( $payment['recurring_token'] ) ) {
 				$token = $this->store_recurring_token( $payment, $order->get_user_id() );
 				if ( $token ) {
@@ -1411,28 +1416,119 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			return new WP_Error( 'chip_no_amount_mismatch', __( 'This order is not waiting for a mismatched payment to be reviewed.', 'chip-for-woocommerce' ) );
 		}
 
-		$payment_method = $order->get_payment_method();
-		$payment        = $order->get_meta( '_' . $payment_method . '_purchase', true );
-
-		if ( ! is_array( $payment ) || ! isset( $payment['id'] ) || (string) $payment['id'] !== $mismatch_purchase_id ) {
-			return new WP_Error( 'chip_mismatch_purchase_missing', __( 'The purchase that triggered the amount mismatch is no longer stored on this order.', 'chip-for-woocommerce' ) );
+		// The hold is the only state this resolves; anything else means the order
+		// moved on after the screen was opened.
+		// has_status() compares the stored slug; OrderInternalStatus carries the
+		// 'wc-' prefix that update_status() strips, so it cannot be used here.
+		if ( ! $order->has_status( 'on-hold' ) ) {
+			return new WP_Error( 'chip_mismatch_order_moved', __( 'This order is no longer on hold, so there is no mismatched payment to accept.', 'chip-for-woocommerce' ) );
 		}
 
-		$this->payment_complete( $order, $payment );
-		$order->delete_meta_data( '_chip_amount_mismatch_purchase' );
+		$order_id = (int) $order->get_id();
 
-		if ( function_exists( 'wp_get_current_user' ) ) {
-			$admin = wp_get_current_user();
-			$name  = isset( $admin->display_name ) && '' !== $admin->display_name ? $admin->display_name : __( 'an administrator', 'chip-for-woocommerce' );
-		} else {
-			$name = __( 'an administrator', 'chip-for-woocommerce' );
+		// The same per-order lock the callback takes, so a double click cannot
+		// complete the order twice.
+		$this->get_lock( $order_id );
+
+		try {
+			// Read the payment from the gateway. The stored payload is the purchase
+			// as created: it says nothing about whether the money arrived, it may
+			// belong to an earlier attempt than the one that was held, and it carries
+			// no card data, so a token could not be stored from it.
+			$payment = $this->api()->get_payment( $mismatch_purchase_id );
+
+			if ( ! is_array( $payment ) || empty( $payment['id'] ) ) {
+				return new WP_Error( 'chip_mismatch_purchase_missing', __( 'The payment could not be read from the payment gateway. Check the payment in the gateway before trying again.', 'chip-for-woocommerce' ) );
+			}
+
+			if ( (string) $payment['id'] !== $mismatch_purchase_id || ( isset( $payment['reference'] ) && (string) $payment['reference'] !== (string) $order_id ) ) {
+				return new WP_Error( 'chip_mismatch_purchase_missing', __( 'The payment the gateway returned does not belong to this order.', 'chip-for-woocommerce' ) );
+			}
+
+			$status = isset( $payment['status'] ) && is_scalar( $payment['status'] ) ? strtolower( (string) $payment['status'] ) : '';
+
+			if ( 'paid' !== $status ) {
+				return new WP_Error(
+					'chip_mismatch_not_paid',
+					sprintf(
+						/* translators: %s: status the gateway reported */
+						__( 'The payment is not paid at the gateway (status: %s), so it cannot be accepted.', 'chip-for-woocommerce' ),
+						'' !== $status ? $status : 'unknown'
+					)
+				);
+			}
+
+			$received = $this->paid_amount_from_payment( $payment, $order );
+
+			$this->payment_complete( $order, $payment );
+
+			$order->delete_meta_data( '_chip_amount_mismatch_purchase' );
+
+			$order->add_order_note(
+				sprintf(
+					/* translators: 1: administrator, 2: paid amount, 3: paid currency, 4: order amount, 5: order currency, 6: Purchase ID */
+					__( 'Mismatched payment accepted by %1$s. Received %2$s %3$s against an order total of %4$s %5$s. Purchase ID: %6$s.', 'chip-for-woocommerce' ),
+					$this->current_admin_name(),
+					number_format( $received['amount'] / 100, 2, '.', '' ),
+					$received['currency'],
+					number_format( (float) $order->get_total(), 2, '.', '' ),
+					strtoupper( (string) $order->get_currency() ),
+					$mismatch_purchase_id
+				)
+			);
+			$order->save();
+
+			return true;
+		} finally {
+			$this->release_lock( $order_id );
+		}
+	}
+
+	/**
+	 * The amount and currency the gateway says it received.
+	 *
+	 * @param array    $payment Decoded purchase payload.
+	 * @param WC_Order $order   Order being completed.
+	 * @return array{amount:int,currency:string}
+	 */
+	private function paid_amount_from_payment( $payment, $order ) {
+		$amount   = null;
+		$currency = null;
+
+		if ( isset( $payment['payment']['amount'] ) && is_numeric( $payment['payment']['amount'] ) ) {
+			$amount   = (int) $payment['payment']['amount'];
+			$currency = isset( $payment['payment']['currency'] ) ? (string) $payment['payment']['currency'] : null;
 		}
 
-		/* translators: 1: admin display name, 2: Purchase ID */
-		$order->add_order_note( sprintf( __( 'Mismatched payment accepted by %1$s. Purchase ID: %2$s.', 'chip-for-woocommerce' ), $name, $mismatch_purchase_id ) );
-		$order->save();
+		if ( null === $amount ) {
+			foreach ( array( 'total_override', 'total' ) as $field ) {
+				if ( isset( $payment['purchase'][ $field ] ) && is_numeric( $payment['purchase'][ $field ] ) ) {
+					$amount   = (int) $payment['purchase'][ $field ];
+					$currency = isset( $payment['purchase']['currency'] ) ? (string) $payment['purchase']['currency'] : null;
+					break;
+				}
+			}
+		}
 
-		return true;
+		return array(
+			'amount'   => null === $amount ? (int) round( (float) $order->get_total() * 100 ) : $amount,
+			'currency' => strtoupper( null === $currency || '' === $currency ? (string) $order->get_currency() : $currency ),
+		);
+	}
+
+	/**
+	 * Display name of the administrator performing the action.
+	 *
+	 * @return string
+	 */
+	private function current_admin_name() {
+		$admin = function_exists( 'wp_get_current_user' ) ? wp_get_current_user() : null;
+
+		if ( $admin && isset( $admin->display_name ) && '' !== $admin->display_name ) {
+			return (string) $admin->display_name;
+		}
+
+		return __( 'an administrator', 'chip-for-woocommerce' );
 	}
 
 	/**
@@ -3359,6 +3455,9 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 
 		/* translators: %s: Transaction ID */
 		$order->add_order_note( sprintf( __( 'Payment Successful. Transaction ID: %s', 'chip-for-woocommerce' ), $payment['id'] ) );
+		// The payment is captured or charged, so a hold-expired marker from an
+		// earlier authorization no longer describes this order.
+		$order->delete_meta_data( '_chip_hold_expired' );
 		$this->store_purchase_meta( $order, $payment, $order_payment_method );
 		$order->payment_complete( $payment['id'] );
 		$order->save();
@@ -3483,6 +3582,11 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			// Handle hold payments (delayed capture with actual payment amount).
 			// Use the order's payment method to get the correct meta key (handles legacy orders).
 			$order_payment_method = $order->get_payment_method();
+
+			// A fresh authorization means the hold is valid again, whether or not the
+			// order was already on-hold when it arrived, so the expired marker must
+			// not survive it. The branches below record the new hold itself.
+			$order->delete_meta_data( '_chip_hold_expired' );
 
 			// Check if this is a pre-order with delayed capture.
 			if ( $this->order_contains_pre_order( $order ) ) {
@@ -4074,6 +4178,12 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		if ( ! empty( $this->resolved_shopee_group ) ) {
 			return (string) $this->resolved_shopee_group[0];
 		}
+
+		// Deliberately not the same policy as build_explicit_dnqr_url(): the gateway
+		// honours ?preferred=shopee_pay on every brand, so naming the modern
+		// identifier is safe without a resolver result. DuitNow QR has no such
+		// guarantee - 'dnqr' and 'duitnow_qr' are not interchangeable on every
+		// brand - so that path leaves the URL untouched instead.
 		return 'shopee_pay';
 	}
 
