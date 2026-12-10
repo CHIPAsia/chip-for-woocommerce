@@ -915,7 +915,11 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		} elseif ( $payment_id ) {
 			$payment = $this->api()->get_payment( $payment_id );
 		} else {
-			wp_die( esc_html__( 'Unexpected response', 'chip-for-woocommerce' ) );
+			// The customer came back without a payment to finish: send them to
+			// the saved-cards screen with a notice instead of an error page.
+			wc_add_notice( __( 'We could not find the payment for this request. Please try again.', 'chip-for-woocommerce' ), 'error' );
+			wp_safe_redirect( wc_get_account_endpoint_url( 'payment-methods' ) );
+			exit;
 		}
 
 		$owner_check = $this->validate_token_purchase_owner( $payment );
@@ -1044,7 +1048,21 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		} elseif ( $payment_id ) {
 			$payment = $this->api()->get_payment( $payment_id );
 		} else {
-			wp_die( esc_html__( 'Unexpected response', 'chip-for-woocommerce' ) );
+			// Unsigned return for an order that never recorded a payment: the
+			// browser came back (or was reloaded) after the purchase call failed,
+			// so there is nothing to complete. Answer like a shop, not with a
+			// WordPress error page.
+			$this->release_lock( $order_id );
+
+			if ( $order->is_paid() ) {
+				wp_safe_redirect( $this->get_return_url( $order ) );
+				exit;
+			}
+
+			$this->log_order_info( 'callback without a payment to process', $order );
+			wc_add_notice( __( 'We could not find a payment for this order. Please try again.', 'chip-for-woocommerce' ), 'error' );
+			wp_safe_redirect( $order->get_checkout_payment_url() );
+			exit;
 		}
 
 		if ( has_action( 'wc_' . $this->id . '_before_handle_callback_order' ) || has_action( 'chip_' . $this->id . '_before_handle_callback_order' ) ) {
@@ -4880,7 +4898,11 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		} elseif ( $payment_id ) {
 			$payment = $this->api()->get_payment( $payment_id );
 		} else {
-			wp_die( esc_html__( 'Unexpected response', 'chip-for-woocommerce' ) );
+			// Same as above: a return with nothing to process is a retry, not an
+			// error page. The subscription is already loaded here.
+			wc_add_notice( __( 'We could not find the payment for this request. Please try again.', 'chip-for-woocommerce' ), 'error' );
+			wp_safe_redirect( $subscription->get_view_order_url() );
+			exit;
 		}
 
 		if ( 'preauthorized' !== $payment['status'] ) {
