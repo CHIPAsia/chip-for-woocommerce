@@ -1,5 +1,9 @@
 == Changelog ==
 
+= 2.2.6 2026-12-11 =
+* Added - KAF (KAF Digital Bank) is now offered in the FPX bank list. Choosing it takes the customer straight to KAF's online banking page.
+* Fixed - MBSB Bank is now offered for FPX B2B1 as well as FPX B2C.
+
 = 2.2.5 2026-12-10 =
 * Fixed - A return from the payment page that the payment gateway did not sign now has to prove it owns the order: the logged-in customer, the checkout session, or the order key. An order id alone can no longer open another customer's order-received page or change its status.
 * Fixed - Returning from the payment page for an order that never recorded a payment now goes back to the pay page, or to the order-received page when the order is already paid, instead of showing a WordPress error page.
