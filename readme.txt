@@ -3,7 +3,7 @@ Contributors: chipasia, wanzulnet, awisqirani, amirulazreen
 Tags: chip
 Requires at least: 6.3
 Tested up to: 7.2
-Stable tag: 2.2.5
+Stable tag: 2.2.6
 Requires PHP: 7.4
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -61,6 +61,10 @@ Integrate your WooCommerce site with CHIP as documented in our [API Documentatio
 13. Site Health integration - Verify CHIP API connection status in WordPress Site Health.
 
 == Changelog ==
+
+= 2.2.6 2026-12-11 =
+* Added - KAF (KAF Digital Bank) is now offered in the FPX bank list. Choosing it takes the customer straight to KAF's online banking page.
+* Fixed - MBSB Bank is now offered for FPX B2B1 as well as FPX B2C.
 
 = 2.2.5 2026-12-10 =
 * Fixed - A return from the payment page that the payment gateway did not sign now has to prove it owns the order: the logged-in customer, the checkout session, or the order key. An order id alone can no longer open another customer's order-received page or change its status.
