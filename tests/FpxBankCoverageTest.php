@@ -124,4 +124,48 @@ class FpxBankCoverageTest extends GatewayTestCase {
 		$this->assertSame( array(), array_values( $extra_b2c ), 'B2C codes not reported by the status API: ' . implode( ', ', $extra_b2c ) );
 		$this->assertSame( array(), array_values( $extra_b2b ), 'B2B1 codes not reported by the status API: ' . implode( ', ', $extra_b2b ) );
 	}
+
+	/**
+	 * Every bank listed in the dropdown must ship its logo.
+	 *
+	 * The classic checkout renders `assets/fpx_bank/<code>.png` beside each
+	 * bank (see `includes/js/chip-unified-dropdown.js`) and hides the image
+	 * when it 404s. A bank added to the list without its logo therefore shows
+	 * a bare label while every other bank shows one — a gap that no text-level
+	 * assertion catches. KAF (KAFB01) shipped in 2.2.6 without its logo, which
+	 * is exactly the drift this pins.
+	 *
+	 * @return void
+	 */
+	public function test_every_listed_bank_has_a_logo() {
+		$b2c = $this->fixture( 'fpx_b2c' );
+		$b2b = $this->fixture( 'fpx_b2b1' );
+
+		$this->seed_status( 'chip_fpx_b2c_banks', $b2c );
+		$this->seed_status( 'chip_fpx_b2b1_banks', $b2b );
+
+		$gateway = $this->newGateway();
+
+		// The lists start with an empty-string key for the "Choose your bank"
+		// placeholder; it is not a bank code.
+		$codes = array_merge(
+			array_filter( array_keys( $this->callGatewayMethod( $gateway, 'list_fpx_banks' ) ), 'strlen' ),
+			array_filter( array_keys( $this->callGatewayMethod( $gateway, 'list_fpx_b2b1_banks' ) ), 'strlen' )
+		);
+
+		$logo_dir = dirname( __DIR__ ) . '/assets/fpx_bank/';
+		$missing  = array();
+
+		foreach ( array_unique( $codes ) as $code ) {
+			if ( ! file_exists( $logo_dir . $code . '.png' ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_exists -- Test assertion.
+				$missing[] = $code;
+			}
+		}
+
+		$this->assertSame(
+			array(),
+			$missing,
+			'Banks in the dropdown with no logo in assets/fpx_bank: ' . implode( ', ', $missing )
+		);
+	}
 }
