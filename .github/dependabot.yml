@@ -17,3 +17,10 @@ updates:
     groups:
       composer-dev:
         patterns: ["*"]
+    # PHPUnit 13 needs PHP >= 8.4.1, but the test matrix runs 8.1-8.6 and the
+    # plugin still supports PHP 7.4 at runtime, so a major bump fails CI on the
+    # older jobs. Migrating the suite is its own task; until then, keep the
+    # patch/minor updates coming and ignore the majors.
+    ignore:
+      - dependency-name: "phpunit/phpunit"
+        update-types: ["version-update:semver-major"]
