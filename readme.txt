@@ -3,7 +3,7 @@ Contributors: chipasia, wanzulnet, awisqirani, amirulazreen
 Tags: chip
 Requires at least: 6.3
 Tested up to: 7.2
-Stable tag: 2.2.6
+Stable tag: 2.2.7
 Requires PHP: 7.4
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -61,6 +61,9 @@ Integrate your WooCommerce site with CHIP as documented in our [API Documentatio
 13. Site Health integration - Verify CHIP API connection status in WordPress Site Health.
 
 == Changelog ==
+
+= 2.2.7 2026-12-11 =
+* Fixed - Every FPX bank in the dropdown now ships its logo. KAF (KAF Digital Bank), added in 2.2.6, showed a bare label because its logo file was missing.
 
 = 2.2.6 2026-12-11 =
 * Added - KAF (KAF Digital Bank) is now offered in the FPX bank list. Choosing it takes the customer straight to KAF's online banking page.

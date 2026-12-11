@@ -107,6 +107,17 @@ rm -f package.json.bak
 if [ -n "$CHANGELOG_FILE" ] && [ -f "$CHANGELOG_FILE" ]; then
     echo "📝 Using AI-generated changelog from $CHANGELOG_FILE..."
     CHANGELOG_ENTRY=$(cat "$CHANGELOG_FILE")
+    # A supplied file usually carries only the bullets. Without the version
+    # heading the entry merges into the previous release and WordPress shows
+    # the new lines under the old version, so add one when it is missing.
+    case "$CHANGELOG_ENTRY" in
+        "= "*) ;;
+        *)
+            TODAY=$(date +%Y-%m-%d)
+            CHANGELOG_ENTRY="= ${NEW_VERSION} ${TODAY} =
+${CHANGELOG_ENTRY}"
+            ;;
+    esac
 else
     TODAY=$(date +%Y-%m-%d)
     CHANGELOG_ENTRY="= ${NEW_VERSION} ${TODAY} =
@@ -133,23 +144,19 @@ fi
 
 echo "📝 Updating readme.txt changelog..."
 
-# Replace the latest changelog entry in readme.txt while keeping the link to full history
+# Prepend the new entry under "== Changelog ==" and KEEP the older entries:
+# the readme is the merchant-facing history and mirrors changelog.txt.
 export AWK_ENTRY="$CHANGELOG_ENTRY"
 awk '
     /^== Changelog ==/ {
         print
         print ""
         print ENVIRON["AWK_ENTRY"]
+        print ""
         skip = 1
         next
     }
-    /^\[See changelog for all versions\]/ {
-        print ""
-        print
-        skip = 0
-        next
-    }
-    skip { next }
+    skip && /^$/ { skip = 0; next }
     { print }
 ' readme.txt > readme.txt.tmp
 mv readme.txt.tmp readme.txt

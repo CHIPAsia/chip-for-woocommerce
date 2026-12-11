@@ -1,5 +1,8 @@
 == Changelog ==
 
+= 2.2.7 2026-12-11 =
+* Fixed - Every FPX bank in the dropdown now ships its logo. KAF (KAF Digital Bank), added in 2.2.6, showed a bare label because its logo file was missing.
+
 = 2.2.6 2026-12-11 =
 * Added - KAF (KAF Digital Bank) is now offered in the FPX bank list. Choosing it takes the customer straight to KAF's online banking page.
 * Fixed - MBSB Bank is now offered for FPX B2B1 as well as FPX B2C.
