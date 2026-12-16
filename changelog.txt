@@ -1,5 +1,8 @@
 == Changelog ==
 
+= 2.2.9 2026-12-16 =
+* Fixed - A saved card left on an order by an older version (one that belongs to another customer, or to another gateway) is no longer charged on renewal or pre-order, and is no longer moved onto a subscription. A saved card that no longer exists at checkout falls back to the payment page instead of a fatal error.
+
 = 2.2.8 2026-12-16 =
 * Fixed - The payment return no longer tells an outsider whether an order id or subscription id exists: a missing id gets the same answer as one that is not yours (same redirect, same notice, and the same message for an unverified signature).
 
