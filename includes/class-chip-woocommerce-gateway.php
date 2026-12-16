@@ -2747,11 +2747,19 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			$token    = WC_Payment_Tokens::get( $token_id );
 			// phpcs:enable WordPress.Security.NonceVerification.Missing
 
-			if ( $token ) {
-				if ( $token->get_user_id() !== $user_id ) {
-					return array( 'result' => 'failure' );
-				}
-
+			if ( ! $token ) {
+				// The saved card no longer exists (removed in another tab, or a
+				// stale id). Fall back to the CHIP payment page: charging with
+				// a null token was a fatal error, and the order is still payable.
+				$token_id = '';
+			} elseif ( absint( $token->get_user_id() ) !== absint( $user_id ) ) {
+				return array( 'result' => 'failure' );
+			} elseif ( $token->get_gateway_id() !== $this->id ) {
+				// A token issued by another gateway instance (another CHIP clone
+				// or another payment plugin) is not a CHIP recurring token.
+				wc_add_notice( __( 'The saved card selected cannot be used for this payment method. Please choose another card or add a new card.', 'chip-for-woocommerce' ), 'error' );
+				return array( 'result' => 'failure' );
+			} else {
 				$this->add_payment_token( $order->get_id(), $token );
 			}
 		}
@@ -3488,6 +3496,15 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			return;
 		}
 
+		// A token left on the order by an older version, or copied by an
+		// import, can belong to a different customer. Charging it would take
+		// the money off someone else's card.
+		if ( ! $this->token_belongs_to_customer( $token, $renewal_order->get_customer_id() ) ) {
+			$renewal_order->update_status( 'failed' );
+			$renewal_order->add_order_note( __( 'Automatic charge skipped: the saved card belongs to a different customer.', 'chip-for-woocommerce' ) );
+			return;
+		}
+
 		if ( ! $this->get_lock( $renewal_order_id ) ) {
 			$renewal_order->update_status( 'failed' );
 			$renewal_order->add_order_note( __( 'Automatic charge skipped: another request is processing this order.', 'chip-for-woocommerce' ) );
@@ -3810,6 +3827,13 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		$token = WC_Payment_Tokens::get( current( $token_ids ) );
 
 		if ( empty( $token ) ) {
+			return;
+		}
+
+		// The renewal order handed here can still hold a token from an older
+		// version — one that belongs to another customer, or to another gateway.
+		// It must not become the subscription's card.
+		if ( $token->get_gateway_id() !== $this->id || ! $this->token_belongs_to_customer( $token, $subscription->get_customer_id() ) ) {
 			return;
 		}
 
@@ -5127,6 +5151,26 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 	}
 
 	/**
+	 * Whether a saved card belongs to the customer an order or subscription is
+	 * for.
+	 *
+	 * A token can stay attached to an order from an older version, or arrive by
+	 * an import or a copy: charging it — or moving it onto a subscription —
+	 * without this check would take money off someone else's card.
+	 *
+	 * @param WC_Payment_Token|null $token    Saved payment token.
+	 * @param int|string            $owner_id Customer id of the order or subscription.
+	 * @return bool
+	 */
+	protected function token_belongs_to_customer( $token, $owner_id ) {
+		if ( ! $token || ! is_callable( array( $token, 'get_user_id' ) ) ) {
+			return false;
+		}
+
+		return absint( $token->get_user_id() ) === absint( $owner_id );
+	}
+
+	/**
 	 * Whether a saved payment token may be attached to a subscription through
 	 * the customer-facing change payment method form.
 	 *
@@ -5990,6 +6034,14 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		if ( empty( $token->get_token() ) ) {
 			$order->update_status( 'failed' );
 			$order->add_order_note( __( 'No card token matching this gateway is available to charge.', 'chip-for-woocommerce' ) );
+			return;
+		}
+
+		// Same owner check as auto_charge(): a token left on the order from an
+		// older version can belong to a different customer.
+		if ( ! $this->token_belongs_to_customer( $token, $order->get_customer_id() ) ) {
+			$order->update_status( 'failed' );
+			$order->add_order_note( __( 'Automatic charge skipped: the saved card belongs to a different customer.', 'chip-for-woocommerce' ) );
 			return;
 		}
 
