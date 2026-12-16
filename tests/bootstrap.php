@@ -219,7 +219,8 @@ if ( ! class_exists( 'WC_Order' ) ) {
 		public function get_shipping_postcode() { return ''; }
 		public function get_shipping_state() { return ''; }
 		public function get_customer_note() { return ''; }
-		public function get_user_id() { return 0; }
+		public function get_user_id() { return $GLOBALS['__chip_test_order_user_id'] ?? 0; }
+		public function get_customer_id() { return $GLOBALS['__chip_test_order_user_id'] ?? 0; }
 		public function get_items() { return array(); }
 		public function get_payment_method() { return $GLOBALS['__chip_test_order_payment_method'] ?? ''; }
 		public function get_payment_method_title() { return ''; }
@@ -735,6 +736,21 @@ if ( ! function_exists( 'WC' ) ) {
 
 			public function payment_gateways() {
 				return new Chip_Test_Payment_Gateways();
+			}
+
+			public function queue() {
+				return new Chip_Test_Queue();
+			}
+		}
+
+		/**
+		 * Minimal Action Scheduler queue stub.
+		 */
+		if ( ! class_exists( 'Chip_Test_Queue' ) ) {
+			class Chip_Test_Queue {
+				public function schedule_single( $time, $hook, $args = array(), $group = '' ) {
+					return 1;
+				}
 			}
 		}
 	}
@@ -1446,6 +1462,23 @@ if ( ! class_exists( 'WCS_Customer_Store' ) ) {
 	}
 }
 
+if ( ! class_exists( 'WC_Payment_Token_CC' ) ) {
+	/**
+	 * Minimal saved-card token stub for the charge paths.
+	 */
+	class WC_Payment_Token_CC {
+
+		/**
+		 * Stub for get_token().
+		 *
+		 * @return string
+		 */
+		public function get_token() {
+			return '';
+		}
+	}
+}
+
 if ( ! class_exists( 'WC_Payment_Tokens' ) ) {
 	/**
 	 * Minimal WC_Payment_Tokens stub for the admin metabox tests.
@@ -1471,6 +1504,16 @@ if ( ! class_exists( 'WC_Payment_Tokens' ) ) {
 					}
 				)
 			);
+		}
+
+		/**
+		 * Stub for get_order_tokens().
+		 *
+		 * @param int $order_id Order ID.
+		 * @return array
+		 */
+		public static function get_order_tokens( $order_id ) {
+			return $GLOBALS['__chip_test_order_tokens'] ?? array();
 		}
 
 		/**
