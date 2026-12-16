@@ -632,4 +632,81 @@ class CallbackHandlerTest extends PHPUnit\Framework\TestCase {
 
 		$this->assertSame( 'pending', $this->order->get_status() );
 	}
+
+	/**
+	 * A missing order id must answer exactly like an order the caller does not
+	 * own — same redirect, same notice. Anything else turns the endpoint into a
+	 * way to enumerate order ids.
+	 *
+	 * @return void
+	 */
+	public function test_unsigned_callback_for_a_missing_order_answers_like_a_foreign_one() {
+		$api          = new Chip_Test_Callback_API();
+		$api->payment = $this->purchase( 'purchase-own' );
+
+		$GLOBALS['__chip_test_api']     = $api;
+		$GLOBALS['__chip_test_notices'] = array();
+
+		// What a foreign order gets: no session, no order key, no signature.
+		try {
+			$this->deliver( $this->purchase( 'purchase-own' ), false );
+			$this->fail( 'The handler accepted an unsigned callback without ownership.' );
+		} catch ( Chip_Test_Redirect_Exception $e ) {
+			$foreign_url     = $e->url;
+			$foreign_notices = $GLOBALS['__chip_test_notices'];
+		}
+
+		$GLOBALS['__chip_test_notices'] = array();
+		$_GET['id']                     = self::ORDER_ID + 9999;
+
+		try {
+			$this->deliver( $this->purchase( 'purchase-own' ), false );
+			$this->fail( 'A missing order did not get the ownership refusal.' );
+		} catch ( Chip_Test_Redirect_Exception $e ) {
+			$this->assertSame( $foreign_url, $e->url );
+			$this->assertSame( $foreign_notices, $GLOBALS['__chip_test_notices'] );
+		}
+	}
+
+	/**
+	 * The gateway's own signed callback for an order this site does not have
+	 * still gets the order-not-found answer (it retries a non-2xx).
+	 *
+	 * @return void
+	 */
+	public function test_signed_callback_for_a_missing_order_still_reports_it_to_the_gateway() {
+		$_GET['id'] = self::ORDER_ID + 9999;
+
+		try {
+			$this->deliver( $this->purchase( 'purchase-own' ), true );
+			$this->fail( 'The handler accepted a signed callback for a missing order.' );
+		} catch ( Chip_Test_WpDie_Exception $e ) {
+			$this->assertStringContainsString( 'Order not found', $e->getMessage() );
+		}
+	}
+
+	/**
+	 * A bogus signature is what a probe sends to look like the gateway. It must
+	 * get the same answer on a missing order as on a real one, or the difference
+	 * still says which ids exist.
+	 *
+	 * @return void
+	 */
+	public function test_a_bogus_signature_answers_the_same_for_a_missing_order_and_a_real_one() {
+		try {
+			$this->deliver( $this->purchase( 'purchase-own' ), false, 'not-a-signature' );
+			$this->fail( 'The handler accepted a bogus signature.' );
+		} catch ( Chip_Test_WpDie_Exception $e ) {
+			$real_message = $e->getMessage();
+		}
+
+		$_GET['id'] = self::ORDER_ID + 9999;
+
+		try {
+			$this->deliver( $this->purchase( 'purchase-own' ), false, 'not-a-signature' );
+			$this->fail( 'The handler accepted a bogus signature for a missing order.' );
+		} catch ( Chip_Test_WpDie_Exception $e ) {
+			$this->assertSame( $real_message, $e->getMessage() );
+		}
+	}
 }

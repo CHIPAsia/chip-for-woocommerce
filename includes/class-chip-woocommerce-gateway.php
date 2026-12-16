@@ -998,6 +998,26 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 
 		if ( ! $order ) {
 			$this->release_lock( $order_id );
+
+			// An unsigned request is a browser, not the gateway. Answer it
+			// exactly like the failed ownership check below: a different body
+			// or status here would let an outsider tell which order ids exist.
+			if ( ! isset( $_SERVER['HTTP_X_SIGNATURE'] ) ) {
+				$this->refuse_callback_visitor();
+			}
+
+			// A signature that does not verify is a probe wearing the
+			// gateway's header. Answer it the way the real signature check
+			// answers the same header on an existing order.
+			$content   = $this->read_callback_body( $order_id );
+			$signature = isset( $_SERVER['HTTP_X_SIGNATURE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_SIGNATURE'] ) ) : '';
+
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Required to decode RSA signature from payment gateway for verification.
+			if ( openssl_verify( $content, base64_decode( $signature ), $this->get_public_key(), 'sha256WithRSAEncryption' ) !== 1 ) {
+				wp_die( esc_html__( 'Success callback failed to be processed due to failure in verification.', 'chip-for-woocommerce' ) );
+			}
+
+			// Signed by the gateway for an order this site does not have.
 			wp_die( esc_html__( 'Order not found', 'chip-for-woocommerce' ) );
 		}
 
@@ -1007,20 +1027,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		// Signed callbacks come from the gateway and are exempt.
 		if ( ! $this->callback_request_owns_order( $order ) ) {
 			$this->release_lock( $order_id );
-
-			// The visitor may not have a session cookie yet; set it so the
-			// notice survives the redirect and the message is actually shown.
-			if ( function_exists( 'WC' ) && WC()->session && method_exists( WC()->session, 'set_customer_session_cookie' ) ) {
-				WC()->session->set_customer_session_cookie( true );
-			}
-
-			wc_add_notice(
-				__( 'Please use the order link from your confirmation email to view this order.', 'chip-for-woocommerce' ),
-				'error'
-			);
-			$shop_url = function_exists( 'wc_get_page_permalink' ) ? wc_get_page_permalink( 'shop' ) : '';
-			wp_safe_redirect( $shop_url ? $shop_url : home_url( '/' ) );
-			exit;
+			$this->refuse_callback_visitor();
 		}
 
 		$this->log_order_info( 'received success callback', $order );
@@ -1254,6 +1261,51 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Send an unsigned callback visitor back to the shop with a notice.
+	 *
+	 * Shared by the "no such order" and the "not your order" paths: when the two
+	 * answers differ, an outsider can tell a real order id from an invented one
+	 * by the response alone. Ends the request.
+	 *
+	 * @return void
+	 */
+	protected function refuse_callback_visitor() {
+		// The visitor may not have a session cookie yet; set it so the
+		// notice survives the redirect and the message is actually shown.
+		if ( function_exists( 'WC' ) && WC()->session && method_exists( WC()->session, 'set_customer_session_cookie' ) ) {
+			WC()->session->set_customer_session_cookie( true );
+		}
+
+		wc_add_notice(
+			__( 'Please use the order link from your confirmation email to view this order.', 'chip-for-woocommerce' ),
+			'error'
+		);
+		$shop_url = function_exists( 'wc_get_page_permalink' ) ? wc_get_page_permalink( 'shop' ) : '';
+		wp_safe_redirect( $shop_url ? $shop_url : home_url( '/' ) );
+		exit;
+	}
+
+	/**
+	 * Send an unsigned payment-method-change visitor back to the shop.
+	 *
+	 * Both the "no such subscription" and the "no payment to process" paths end
+	 * here, so the reply cannot be used to tell a subscription id from an
+	 * invented one. Ends the request.
+	 *
+	 * @return void
+	 */
+	protected function refuse_subscription_visitor() {
+		if ( function_exists( 'WC' ) && WC()->session && method_exists( WC()->session, 'set_customer_session_cookie' ) ) {
+			WC()->session->set_customer_session_cookie( true );
+		}
+
+		wc_add_notice( __( 'We could not find the payment for this request. Please try again.', 'chip-for-woocommerce' ), 'error' );
+		$shop_url = function_exists( 'wc_get_page_permalink' ) ? wc_get_page_permalink( 'shop' ) : '';
+		wp_safe_redirect( $shop_url ? $shop_url : home_url( '/' ) );
+		exit;
 	}
 
 	/**
@@ -4879,6 +4931,22 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		$payment_id      = WC()->session->get( 'chip_payment_method_change_' . $subscription_id );
 
 		if ( ! wcs_is_subscription( $subscription_id ) ) {
+			// Unsigned: a browser. Answer it like the "no payment" branch
+			// below so the reply cannot be used to probe which ids are
+			// subscriptions. A signature that does not verify gets the same
+			// answer the verification check gives on a real subscription.
+			if ( ! isset( $_SERVER['HTTP_X_SIGNATURE'] ) ) {
+				$this->refuse_subscription_visitor();
+			}
+
+			$content   = $this->read_callback_body();
+			$signature = isset( $_SERVER['HTTP_X_SIGNATURE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_SIGNATURE'] ) ) : '';
+
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Required to decode RSA signature from payment gateway for verification.
+			if ( openssl_verify( $content, base64_decode( $signature ), $this->get_public_key(), 'sha256WithRSAEncryption' ) !== 1 ) {
+				wp_die( esc_html__( 'Success callback failed to be processed due to failure in verification.', 'chip-for-woocommerce' ) );
+			}
+
 			wp_die( esc_html__( 'Order is not subscription', 'chip-for-woocommerce' ) );
 		}
 
@@ -4901,10 +4969,9 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			$payment = $this->api()->get_payment( $payment_id );
 		} else {
 			// Same as above: a return with nothing to process is a retry, not an
-			// error page. The subscription is already loaded here.
-			wc_add_notice( __( 'We could not find the payment for this request. Please try again.', 'chip-for-woocommerce' ), 'error' );
-			wp_safe_redirect( $subscription->get_view_order_url() );
-			exit;
+			// error page — and it is the answer a missing subscription gets too,
+			// so neither reply tells a visitor which subscription ids exist.
+			$this->refuse_subscription_visitor();
 		}
 
 		if ( 'preauthorized' !== $payment['status'] ) {
