@@ -3,7 +3,7 @@ Contributors: chipasia, wanzulnet, awisqirani, amirulazreen
 Tags: chip
 Requires at least: 6.3
 Tested up to: 7.2
-Stable tag: 2.2.8
+Stable tag: 2.2.9
 Requires PHP: 7.4
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -61,6 +61,9 @@ Integrate your WooCommerce site with CHIP as documented in our [API Documentatio
 13. Site Health integration - Verify CHIP API connection status in WordPress Site Health.
 
 == Changelog ==
+
+= 2.2.9 2026-12-16 =
+* Fixed - A saved card left on an order by an older version (one that belongs to another customer, or to another gateway) is no longer charged on renewal or pre-order, and is no longer moved onto a subscription. A saved card that no longer exists at checkout falls back to the payment page instead of a fatal error.
 
 = 2.2.8 2026-12-16 =
 * Fixed - The payment return no longer tells an outsider whether an order id or subscription id exists: a missing id gets the same answer as one that is not yours (same redirect, same notice, and the same message for an unverified signature).
