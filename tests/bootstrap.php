@@ -219,7 +219,8 @@ if ( ! class_exists( 'WC_Order' ) ) {
 		public function get_shipping_postcode() { return ''; }
 		public function get_shipping_state() { return ''; }
 		public function get_customer_note() { return ''; }
-		public function get_user_id() { return 0; }
+		public function get_user_id() { return $GLOBALS['__chip_test_order_user_id'] ?? 0; }
+		public function get_customer_id() { return $GLOBALS['__chip_test_order_user_id'] ?? 0; }
 		public function get_items() { return array(); }
 		public function get_payment_method() { return $GLOBALS['__chip_test_order_payment_method'] ?? ''; }
 		public function get_payment_method_title() { return ''; }

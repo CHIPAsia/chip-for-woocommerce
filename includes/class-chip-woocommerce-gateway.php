@@ -2751,8 +2751,28 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 				// The saved card no longer exists (removed in another tab, or a
 				// stale id). Fall back to the CHIP payment page: charging with
 				// a null token was a fatal error, and the order is still payable.
+				//
+				// Clear the posted id as well. bypass_chip() and the card-only
+				// handling read the POST key directly, so a stale key left
+				// behind would make one part of the flow treat this request as
+				// a saved-card charge and another as a new card.
 				$token_id = '';
-			} elseif ( absint( $token->get_user_id() ) !== absint( $user_id ) ) {
+				unset( $_POST[ $payment_token_key ], $_POST['token'] );
+
+				// The dropdown says "card" next to a saved card. Left in place,
+				// the card-only narrowing below would treat this as a card
+				// selection and the gateway would hand back a direct_post_url
+				// for a form the customer never filled. Clear the selection so
+				// the payer lands on the CHIP payment page instead.
+				unset(
+					$_POST[ $this->chip_payment_method_field() ],
+					$_POST[ $this->chip_payment_method_field() . '_hidden' ],
+					$_POST['chip_payment_method']
+				);
+
+				wc_add_notice( __( 'The saved card is no longer available. Please choose another payment method.', 'chip-for-woocommerce' ), 'notice' );
+			} elseif ( ! $this->token_belongs_to_customer( $token, $user_id ) ) {
+				wc_add_notice( __( 'The saved card selected cannot be used for this payment method. Please choose another card or add a new card.', 'chip-for-woocommerce' ), 'error' );
 				return array( 'result' => 'failure' );
 			} elseif ( $token->get_gateway_id() !== $this->id ) {
 				// A token issued by another gateway instance (another CHIP clone
@@ -3386,6 +3406,35 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			return;
 		}
 
+		// Pick the card this order may be charged with: it has to come from
+		// this gateway and belong to the order's customer. A token left on an
+		// order by an older version — or copied in by an import — can belong to
+		// a different customer, and charging it takes the money off their card.
+		// Selecting here (before create_payment(), which needs no token) keeps
+		// a refused charge from leaving an unused purchase on the order.
+		$token       = null;
+		$other_owner = false;
+		foreach ( $tokens as $t ) {
+			if ( $t->get_gateway_id() !== $this->id ) {
+				continue;
+			}
+			if ( $this->token_belongs_to_customer( $t, $renewal_order->get_customer_id() ) ) {
+				$token = $t;
+				break;
+			}
+			$other_owner = true;
+		}
+
+		if ( ! $token || empty( $token->get_token() ) ) {
+			$renewal_order->update_status( 'failed' );
+			$renewal_order->add_order_note(
+				$other_owner
+					? __( 'Automatic charge skipped: the saved card belongs to a different customer.', 'chip-for-woocommerce' )
+					: __( 'No card token matching this gateway is available to charge.', 'chip-for-woocommerce' )
+			);
+			return;
+		}
+
 		$callback_url = add_query_arg( array( 'id' => $renewal_order_id ), WC()->api_request_url( $this->id ) );
 		if ( defined( 'CHIP_WOOCOMMERCE_OLD_URL_SCHEME' ) && CHIP_WOOCOMMERCE_OLD_URL_SCHEME === true ) {
 			$callback_url = home_url( '/?wc-api=' . get_class( $this ) . '&id=' . $renewal_order_id );
@@ -3476,34 +3525,6 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			do_action( 'wc_' . $this->id . '_chip_purchase', $payment, $renewal_order_id );
 		}
 		do_action( 'chip_' . $this->id . '_chip_purchase', $payment, $renewal_order_id );
-
-		$token = new WC_Payment_Token_CC();
-		foreach ( $tokens as $key => $t ) {
-			if ( $t->get_gateway_id() === $this->id ) {
-				$token = $t;
-				break;
-			}
-		}
-
-		// Guard: if no token matches this gateway (e.g. a legacy renewal
-		// order still holding a token from a different CHIP clone), charging
-		// with an empty token would fail with a confusing "Invalid or
-		// inactive recurring token" error. Fail fast with a clear note.
-		// No lock has been acquired yet at this point.
-		if ( empty( $token->get_token() ) ) {
-			$renewal_order->update_status( 'failed' );
-			$renewal_order->add_order_note( __( 'No card token matching this gateway is available to charge.', 'chip-for-woocommerce' ) );
-			return;
-		}
-
-		// A token left on the order by an older version, or copied by an
-		// import, can belong to a different customer. Charging it would take
-		// the money off someone else's card.
-		if ( ! $this->token_belongs_to_customer( $token, $renewal_order->get_customer_id() ) ) {
-			$renewal_order->update_status( 'failed' );
-			$renewal_order->add_order_note( __( 'Automatic charge skipped: the saved card belongs to a different customer.', 'chip-for-woocommerce' ) );
-			return;
-		}
 
 		if ( ! $this->get_lock( $renewal_order_id ) ) {
 			$renewal_order->update_status( 'failed' );
@@ -3832,8 +3853,10 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 
 		// The renewal order handed here can still hold a token from an older
 		// version — one that belongs to another customer, or to another gateway.
-		// It must not become the subscription's card.
+		// It must not become the subscription's card. Leave a note so support
+		// can tell a refused card from a hook that never fired.
 		if ( $token->get_gateway_id() !== $this->id || ! $this->token_belongs_to_customer( $token, $subscription->get_customer_id() ) ) {
+			$renewal_order->add_order_note( __( 'The saved card on this renewal order was not moved to the subscription: it belongs to a different customer or gateway.', 'chip-for-woocommerce' ) );
 			return;
 		}
 
@@ -5167,7 +5190,15 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			return false;
 		}
 
-		return absint( $token->get_user_id() ) === absint( $owner_id );
+		$owner_id = absint( $owner_id );
+
+		// Saved cards belong to registered customers: a guest order (0) and a
+		// token with user id 0 would otherwise match each other.
+		if ( $owner_id <= 0 ) {
+			return false;
+		}
+
+		return absint( $token->get_user_id() ) === $owner_id;
 	}
 
 	/**
@@ -5917,6 +5948,32 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			return;
 		}
 
+		// Same selection as auto_charge(): the card must come from this gateway
+		// and belong to the order's customer, and the check runs before
+		// create_payment() so a refused charge leaves no unused purchase.
+		$token       = null;
+		$other_owner = false;
+		foreach ( $tokens as $t ) {
+			if ( $t->get_gateway_id() !== $this->id ) {
+				continue;
+			}
+			if ( $this->token_belongs_to_customer( $t, $order->get_customer_id() ) ) {
+				$token = $t;
+				break;
+			}
+			$other_owner = true;
+		}
+
+		if ( ! $token || empty( $token->get_token() ) ) {
+			$order->update_status( 'failed' );
+			$order->add_order_note(
+				$other_owner
+					? __( 'Pre-order charge skipped: the saved card belongs to a different customer.', 'chip-for-woocommerce' )
+					: __( 'No card token matching this gateway is available to charge.', 'chip-for-woocommerce' )
+			);
+			return;
+		}
+
 		$callback_url = add_query_arg( array( 'id' => $order->get_id() ), WC()->api_request_url( $this->id ) );
 		if ( defined( 'CHIP_WOOCOMMERCE_OLD_URL_SCHEME' ) && CHIP_WOOCOMMERCE_OLD_URL_SCHEME ) {
 			$callback_url = home_url( '/?wc-api=' . get_class( $this ) . '&id=' . $order->get_id() );
@@ -6020,30 +6077,6 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			do_action( 'wc_' . $this->id . '_chip_purchase', $payment, $order->get_id() );
 		}
 		do_action( 'chip_' . $this->id . '_chip_purchase', $payment, $order->get_id() );
-
-		$token = new WC_Payment_Token_CC();
-		foreach ( $tokens as $key => $t ) {
-			if ( $t->get_gateway_id() === $this->id ) {
-				$token = $t;
-				break;
-			}
-		}
-
-		// Guard: fail fast with a clear note if no token matches this
-		// gateway, instead of charging with an empty token.
-		if ( empty( $token->get_token() ) ) {
-			$order->update_status( 'failed' );
-			$order->add_order_note( __( 'No card token matching this gateway is available to charge.', 'chip-for-woocommerce' ) );
-			return;
-		}
-
-		// Same owner check as auto_charge(): a token left on the order from an
-		// older version can belong to a different customer.
-		if ( ! $this->token_belongs_to_customer( $token, $order->get_customer_id() ) ) {
-			$order->update_status( 'failed' );
-			$order->add_order_note( __( 'Automatic charge skipped: the saved card belongs to a different customer.', 'chip-for-woocommerce' ) );
-			return;
-		}
 
 		if ( ! $this->get_lock( $order->get_id() ) ) {
 			$order->update_status( 'failed' );

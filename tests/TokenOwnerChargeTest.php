@@ -324,7 +324,8 @@ class TokenOwnerChargeTest extends GatewayTestCase {
 	protected function tearDown(): void {
 		unset(
 			$GLOBALS['__chip_test_order_tokens'],
-			$GLOBALS['__chip_test_customer_tokens']
+			$GLOBALS['__chip_test_customer_tokens'],
+			$GLOBALS['__chip_test_order_user_id']
 		);
 
 		parent::tearDown();
@@ -356,20 +357,26 @@ class TokenOwnerChargeTest extends GatewayTestCase {
 	 * @param bool                     $expect_charge Whether a charge is expected.
 	 * @return void
 	 */
-	private function mockChargeApi( $gateway, $expect_charge ) {
+	private function mockChargeApi( $gateway, $expect_charge, $expected_token = '' ) {
 		$api = $this->createMock( 'Chip_Woocommerce_API' );
-		$api->method( 'create_payment' )->willReturn(
-			array(
-				'id'                       => 'purchase-1',
-				'status'                   => 'due',
-				'checkout_url'             => 'https://gate.example/p/purchase-1/',
-				'payment_method_whitelist' => array( 'fpx' ),
-			)
-		);
 
 		if ( $expect_charge ) {
-			$api->expects( $this->once() )->method( 'charge_payment' )->willReturn( array( 'status' => 'failed' ) );
+			$api->method( 'create_payment' )->willReturn(
+				array(
+					'id'                       => 'purchase-1',
+					'status'                   => 'due',
+					'checkout_url'             => 'https://gate.example/p/purchase-1/',
+					'payment_method_whitelist' => array( 'fpx' ),
+				)
+			);
+			$api->expects( $this->once() )->method( 'charge_payment' )->with(
+				'purchase-1',
+				array( 'recurring_token' => $expected_token )
+			)->willReturn( array( 'status' => 'failed' ) );
 		} else {
+			// The guards run before create_payment(), so a refused charge
+			// leaves no unused purchase behind.
+			$api->expects( $this->never() )->method( 'create_payment' );
 			$api->expects( $this->never() )->method( 'charge_payment' );
 		}
 
@@ -388,6 +395,8 @@ class TokenOwnerChargeTest extends GatewayTestCase {
 		$this->assertTrue( $this->callGatewayMethod( $gateway, 'token_belongs_to_customer', array( $token, 7 ) ) );
 		$this->assertFalse( $this->callGatewayMethod( $gateway, 'token_belongs_to_customer', array( $token, 8 ) ) );
 		$this->assertFalse( $this->callGatewayMethod( $gateway, 'token_belongs_to_customer', array( null, 7 ) ) );
+		// A guest order (customer 0) and a token with user id 0 must not match.
+		$this->assertFalse( $this->callGatewayMethod( $gateway, 'token_belongs_to_customer', array( new Chip_Test_Charge_Token( 2, 0, 'wc_gateway_chip' ), 0 ) ) );
 	}
 
 	/**
@@ -418,7 +427,7 @@ class TokenOwnerChargeTest extends GatewayTestCase {
 	 */
 	public function test_auto_charge_charges_the_customers_own_token() {
 		$gateway = $this->chargeGateway();
-		$this->mockChargeApi( $gateway, true );
+		$this->mockChargeApi( $gateway, true, 'tok-abc' );
 
 		$GLOBALS['__chip_test_order_tokens'] = array(
 			new Chip_Test_Charge_Token( 11, 7, 'wc_gateway_chip' ),
@@ -429,6 +438,8 @@ class TokenOwnerChargeTest extends GatewayTestCase {
 		$gateway->auto_charge( 10.00, $order );
 
 		$this->assertStringNotContainsString( 'belongs to a different customer', implode( "\n", $order->notes ) );
+		// The mock asserted the charge ran once with the customer's own token.
+		$this->assertStringContainsString( 'Token ID:', implode( "\n", $order->notes ) );
 	}
 
 	/**
@@ -502,7 +513,18 @@ class TokenOwnerChargeTest extends GatewayTestCase {
 	 */
 	public function test_process_payment_falls_back_when_the_saved_card_is_gone() {
 		$gateway = $this->chargeGateway();
-		$this->mockChargeApi( $gateway, false );
+
+		$api = $this->createMock( 'Chip_Woocommerce_API' );
+		$api->method( 'create_payment' )->willReturn(
+			array(
+				'id'                       => 'purchase-1',
+				'status'                   => 'due',
+				'checkout_url'             => 'https://gate.example/p/purchase-1/',
+				'payment_method_whitelist' => array( 'fpx' ),
+			)
+		);
+		$api->expects( $this->never() )->method( 'charge_payment' );
+		$this->setGatewayProperty( $gateway, 'cached_api', $api );
 
 		$_POST['wc-wc_gateway_chip-payment-token'] = '999';
 
@@ -510,6 +532,8 @@ class TokenOwnerChargeTest extends GatewayTestCase {
 
 		// The order is still payable: the customer is sent to the CHIP page.
 		$this->assertSame( 'success', $result['result'] );
+		$this->assertArrayNotHasKey( 'wc-wc_gateway_chip-payment-token', $_POST );
+		$this->assertStringContainsString( 'no longer available', $GLOBALS['__chip_test_notices'][0]['message'] );
 	}
 
 	/**
@@ -531,6 +555,129 @@ class TokenOwnerChargeTest extends GatewayTestCase {
 
 		$this->assertSame( 'failure', $result['result'] );
 		$this->assertStringContainsString( 'cannot be used', $GLOBALS['__chip_test_notices'][0]['message'] );
+	}
+
+
+	/**
+	 * The pre-order charge path charges the customer's own card.
+	 *
+	 * @return void
+	 */
+	public function test_pre_order_charges_the_customers_own_token() {
+		$gateway = $this->chargeGateway();
+		$this->mockChargeApi( $gateway, true, 'tok-abc' );
+
+		$GLOBALS['__chip_test_order_tokens'] = array(
+			new Chip_Test_Charge_Token( 11, 7, 'wc_gateway_chip' ),
+		);
+
+		$order          = new Chip_Test_Charge_Order( 601, 7 );
+		$order->items[] = new Chip_Test_Charge_Item();
+
+		$gateway->process_pre_order_payments( $order );
+
+		$this->assertStringNotContainsString( 'belongs to a different customer', implode( "\n", $order->notes ) );
+		$this->assertStringContainsString( 'Token ID:', implode( "\n", $order->notes ) );
+	}
+
+	/**
+	 * change_failing_payment_method() must not move a card issued by another
+	 * gateway onto the subscription.
+	 *
+	 * @return void
+	 */
+	public function test_change_failing_payment_method_ignores_a_token_from_another_gateway() {
+		$gateway = $this->chargeGateway();
+
+		$foreign = new Chip_Test_Charge_Token( 11, 7, 'wc_gateway_chip_2' );
+		$GLOBALS['__chip_test_customer_tokens'] = array( $foreign );
+
+		$subscription    = new Chip_Test_Charge_Order( 701, 7 );
+		$renewal         = new Chip_Test_Charge_Order( 702, 7 );
+		$renewal->tokens = array( 11 );
+
+		$gateway->change_failing_payment_method( $subscription, $renewal );
+
+		$this->assertSame( array(), $subscription->attached );
+		$this->assertStringContainsString( 'not moved to the subscription', implode( "\n", $renewal->notes ) );
+	}
+
+	/**
+	 * Another customer's card posted at checkout is refused with a notice.
+	 *
+	 * @return void
+	 */
+	public function test_process_payment_refuses_another_customers_card() {
+		$gateway = $this->chargeGateway();
+		$this->mockChargeApi( $gateway, false );
+
+		$GLOBALS['__chip_test_order_user_id'] = 7;
+		$GLOBALS['__chip_test_customer_tokens'] = array(
+			new Chip_Test_Charge_Token( 31, 8, 'wc_gateway_chip' ),
+		);
+
+		$_POST['wc-wc_gateway_chip-payment-token'] = '31';
+
+		$result = $this->runProcessPayment( $gateway );
+
+		$this->assertSame( 'failure', $result['result'] );
+		$this->assertStringContainsString( 'cannot be used', $GLOBALS['__chip_test_notices'][0]['message'] );
+	}
+
+	/**
+	 * With "skip payment page" on and the dropdown on Card, a stale saved-card
+	 * id must not be read as a card selection: the card-only narrowing would
+	 * send the customer to a direct_post_url for a form they never filled.
+	 *
+	 * @return void
+	 */
+	public function test_stale_card_falls_back_to_the_checkout_url_in_bypass_mode() {
+		$gateway = $this->newGateway(
+			array(
+				'id'                        => 'wc_gateway_chip',
+				'bypass_chip'               => 'yes',
+				'payment_method_whitelist'  => array( 'visa', 'fpx' ),
+				'due_strict'                => 'no',
+				'due_strict_timing'         => '',
+				'purchase_time_zone'        => 'Asia/Kuala_Lumpur',
+				'enable_additional_charges' => 'no',
+				'enable_auto_clear_cart'    => 'no',
+			)
+		);
+
+		$api = $this->createMock( 'Chip_Woocommerce_API' );
+		$api->method( 'create_payment' )->willReturnCallback(
+			static function ( $params ) {
+				$wl = isset( $params['payment_method_whitelist'] ) ? (array) $params['payment_method_whitelist'] : array();
+				if ( in_array( 'fpx', $wl, true ) ) {
+					return array(
+						'id'                       => 'purchase-1',
+						'status'                   => 'due',
+						'checkout_url'             => 'https://gate.example/p/purchase-1/',
+						'payment_method_whitelist' => array( 'fpx' ),
+					);
+				}
+				return array(
+					'id'                       => 'purchase-1',
+					'status'                   => 'due',
+					'checkout_url'             => 'https://gate.example/p/purchase-1/',
+					'direct_post_url'          => 'https://gate.example/direct-post',
+					'payment_method_whitelist' => array( 'visa' ),
+				);
+			}
+		);
+		$api->expects( $this->never() )->method( 'charge_payment' );
+		$this->setGatewayProperty( $gateway, 'cached_api', $api );
+
+		$_POST['wc-wc_gateway_chip-payment-token']    = '999';
+		$_POST['chip_payment_method_wc_gateway_chip'] = 'card';
+
+		$result = $gateway->process_payment( 101 );
+
+		$this->assertSame( 'success', $result['result'] );
+		$this->assertStringContainsString( 'https://gate.example/p/purchase-1/', $result['redirect'] );
+		$this->assertStringNotContainsString( 'direct-post', $result['redirect'] );
+		$this->assertArrayNotHasKey( 'wc-wc_gateway_chip-payment-token', $_POST );
 	}
 
 	/**
