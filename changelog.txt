@@ -1,5 +1,8 @@
 == Changelog ==
 
+= 2.2.8 2026-12-16 =
+* Fixed - The payment return no longer tells an outsider whether an order id or subscription id exists: a missing id gets the same answer as one that is not yours (same redirect, same notice, and the same message for an unverified signature).
+
 = 2.2.7 2026-12-11 =
 * Fixed - Every FPX bank in the dropdown now ships its logo. KAF (KAF Digital Bank), added in 2.2.6, showed a bare label because its logo file was missing.
 
