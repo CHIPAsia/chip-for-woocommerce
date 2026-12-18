@@ -5204,9 +5204,17 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 	 * @return array
 	 */
 	protected function with_single_attempt( array $params ) {
-		if ( 'yes' === $this->single_attempt ) {
-			$params['purchase']['single_attempt'] = true;
+		if ( 'yes' !== $this->single_attempt ) {
+			return $params;
 		}
+
+		// A site filter can hand back params with no purchase array at all;
+		// writing into it blindly raises "Undefined array key" on PHP 8+.
+		if ( ! isset( $params['purchase'] ) || ! is_array( $params['purchase'] ) ) {
+			return $params;
+		}
+
+		$params['purchase']['single_attempt'] = true;
 
 		return $params;
 	}
