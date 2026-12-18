@@ -2810,6 +2810,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			'reference'        => $order->get_id(),
 			'platform'         => 'woocommerce',
 			'purchase'         => array(
+				'single_attempt' => true,
 				'total_override' => (int) round( $order->get_total() * 100 ),
 				'due_strict'     => 'yes' === $this->due_strict,
 				'timezone'       => $this->purchase_time_zone,
@@ -3454,6 +3455,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 				'full_name' => $this->filter_customer_full_name( trim( $renewal_order->get_billing_first_name() . ' ' . $renewal_order->get_billing_last_name() ) ),
 			),
 			'purchase'         => array(
+				'single_attempt' => true,
 				'timezone'       => $this->purchase_time_zone,
 				'currency'       => $renewal_order->get_currency(),
 				'language'       => $this->get_language(),
@@ -3757,8 +3759,9 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 				'full_name' => $this->filter_customer_full_name( $customer->get_first_name() . ' ' . $customer->get_last_name() ),
 			),
 			'purchase'         => array(
-				'currency' => 'MYR',
-				'products' => array(
+				'single_attempt' => true,
+				'currency'       => 'MYR',
+				'products'       => array(
 					array(
 						'name'  => 'Add payment method',
 						'price' => 0,
@@ -4872,8 +4875,9 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 				'full_name' => $this->filter_customer_full_name( $customer->get_first_name() . ' ' . $customer->get_last_name() ),
 			),
 			'purchase'         => array(
-				'currency' => 'MYR',
-				'products' => array(
+				'single_attempt' => true,
+				'currency'       => 'MYR',
+				'products'       => array(
 					array(
 						'name'  => 'Add payment method',
 						'price' => 0,
@@ -6001,6 +6005,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 				'full_name' => $this->filter_customer_full_name( trim( $order->get_billing_first_name() . ' ' . $order->get_billing_last_name() ) ),
 			),
 			'purchase'         => array(
+				'single_attempt' => true,
 				'timezone'       => $this->purchase_time_zone,
 				'currency'       => $order->get_currency(),
 				'language'       => $this->get_language(),
