@@ -84,6 +84,13 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 	protected $due_strict_timing;
 
 	/**
+	 * Single payment attempt setting ('yes' sends purchase.single_attempt).
+	 *
+	 * @var string
+	 */
+	protected $single_attempt;
+
+	/**
 	 * Purchase timezone.
 	 *
 	 * @var string
@@ -323,6 +330,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		// Payment behavior settings.
 		$this->due_strict                = $this->get_option( 'due_strict', 'yes' );
 		$this->due_strict_timing         = $this->get_option( 'due_strict_timing', 60 );
+		$this->single_attempt            = $this->get_option( 'single_attempt', 'no' );
 		$this->purchase_time_zone        = $this->get_option( 'purchase_time_zone', 'Asia/Kuala_Lumpur' );
 		$this->system_url_scheme         = $this->get_option( 'system_url_scheme', 'https' );
 		$this->disable_recurring_support = $this->get_option( 'disable_recurring_support' );
@@ -2111,6 +2119,13 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			'placeholder' => get_option( 'woocommerce_hold_stock_minutes', '60' ),
 		);
 
+		$this->form_fields['single_attempt'] = array(
+			'title'       => __( 'Single Payment Attempt', 'chip-for-woocommerce' ),
+			'type'        => 'checkbox',
+			'description' => __( 'Allow only one payment attempt per purchase. When a payment fails, the customer cannot retry the same purchase; a new checkout is needed. Leave off to keep the gateway default.', 'chip-for-woocommerce' ),
+			'default'     => 'no',
+		);
+
 		$this->form_fields['purchase_time_zone'] = array(
 			'title'       => __( 'Purchase Time Zone', 'chip-for-woocommerce' ),
 			'type'        => 'select',
@@ -3044,6 +3059,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		}
 		$params = apply_filters( 'chip_' . $this->id . '_purchase_params', $params, $this );
 
+		$params  = $this->with_single_attempt( $params );
 		$payment = $chip->create_payment( $params );
 
 		if ( ! is_array( $payment ) || ! array_key_exists( 'id', $payment ) ) {
@@ -3513,6 +3529,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		$params = apply_filters( 'chip_' . $this->id . '_purchase_params', $params, $this );
 
 		$chip    = $this->api();
+		$params  = $this->with_single_attempt( $params );
 		$payment = $chip->create_payment( $params );
 
 		$this->store_purchase_meta( $renewal_order, $payment );
@@ -3788,6 +3805,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			unset( $params['success_redirect'] );
 		}
 
+		$params  = $this->with_single_attempt( $params );
 		$payment = $chip->create_payment( $params );
 
 		WC()->session->set( 'chip_preauthorize', $payment['id'] );
@@ -4903,6 +4921,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			unset( $params['success_redirect'] );
 		}
 
+		$params  = $this->with_single_attempt( $params );
 		$payment = $chip->create_payment( $params );
 
 		WC()->session->set( 'chip_payment_method_change_' . $order_id, $payment['id'] );
@@ -5171,6 +5190,33 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		}
 
 		return $allow;
+	}
+
+	/**
+	 * Add purchase.single_attempt when the merchant turned on Single Payment
+	 * Attempt.
+	 *
+	 * Only a single payment attempt is then allowed per purchase: a failed
+	 * attempt cannot be retried on the same purchase. The key is left out
+	 * entirely when the setting is off, so the gateway keeps its default.
+	 *
+	 * @param array $params Purchase request params.
+	 * @return array
+	 */
+	protected function with_single_attempt( array $params ) {
+		if ( 'yes' !== $this->single_attempt ) {
+			return $params;
+		}
+
+		// A site filter can hand back params with no purchase array at all;
+		// writing into it blindly raises "Undefined array key" on PHP 8+.
+		if ( ! isset( $params['purchase'] ) || ! is_array( $params['purchase'] ) ) {
+			return $params;
+		}
+
+		$params['purchase']['single_attempt'] = true;
+
+		return $params;
 	}
 
 	/**
@@ -6060,6 +6106,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		$params = apply_filters( 'chip_' . $this->id . '_purchase_params', $params, $this );
 
 		$chip    = $this->api();
+		$params  = $this->with_single_attempt( $params );
 		$payment = $chip->create_payment( $params );
 
 		$order->add_order_note(
