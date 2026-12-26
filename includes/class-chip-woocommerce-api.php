@@ -195,7 +195,7 @@ class Chip_Woocommerce_API {
 
 		// time() is to force fresh instead cache.
 		$result = $this->call( 'GET', "/purchases/{$payment_id}/?time=" . time() );
-		$this->log_info( sprintf( 'success check result: %s', $this->redact_sensitive( wc_print_r( $result, true ) ) ) );
+		$this->log_info( sprintf( 'success check result: %s', $this->redact_for_log( $result ) ) );
 
 		return $result;
 	}
@@ -212,7 +212,7 @@ class Chip_Woocommerce_API {
 
 		$result = $this->call( 'POST', "/purchases/{$payment_id}/refund/", $params );
 
-		$this->log_info( sprintf( 'payment refund result: %s', $this->redact_sensitive( wc_print_r( $result, true ) ) ) );
+		$this->log_info( sprintf( 'payment refund result: %s', $this->redact_for_log( $result ) ) );
 
 		return $result;
 	}
@@ -227,7 +227,7 @@ class Chip_Woocommerce_API {
 
 		$result = $this->call( 'GET', '/public_key/' );
 
-		$this->log_info( sprintf( 'public key: %s', $this->redact_sensitive( wc_print_r( $result, true ) ) ) );
+		$this->log_info( sprintf( 'public key: %s', $this->redact_for_log( $result ) ) );
 
 		return $result;
 	}
@@ -316,9 +316,15 @@ class Chip_Woocommerce_API {
 		}
 
 		// The body is a JSON string for API calls. Redact card data, tokens
-		// and client PII before it reaches the debug log.
-		$log_params = is_string( $params ) ? $params : wc_print_r( $params, true );
-		$log_params = $this->redact_sensitive( $log_params );
+		// and client PII before it reaches the debug log. Arrays are redacted
+		// before printing so nested values and multiline strings cannot leak.
+		if ( is_string( $params ) ) {
+			$log_params = $this->redact_sensitive( $params );
+		} elseif ( is_array( $params ) ) {
+			$log_params = $this->redact_sensitive( wc_print_r( $this->redact_array( $params ), true ) );
+		} else {
+			$log_params = $this->redact_sensitive( wc_print_r( $params, true ) );
+		}
 
 		$this->log_info(
 			sprintf(
@@ -399,8 +405,18 @@ class Chip_Woocommerce_API {
 
 		foreach ( $this->sensitive_keys() as $key ) {
 			// wc_print_r() arrays, e.g. [cardholder_name] => John Doe.
+			// Array values span several lines; match the whole block up to the
+			// closing ")" that lines up with the opening "(".
 			$text = preg_replace(
-				'/(\[' . preg_quote( $key, '/' ) . '\]\s*=>\s*)[^\n]+/i',
+				'/(\[' . preg_quote( $key, '/' ) . '\]\s*=>\s*)Array\s*\n([ 	]*)\([\s\S]*?\n\2\)/i',
+				'${1}[REDACTED]',
+				$text
+			);
+
+			// Multiline scalar values end at the next "[key] =>" line or the
+			// closing ")" of the dump.
+			$text = preg_replace(
+				'/(\[' . preg_quote( $key, '/' ) . '\]\s*=>\s*)(?:(?!\n[ 	]*(?:\[[^\]]+\]\s*=>|\)))[\s\S])*/i',
 				'${1}[REDACTED]',
 				$text
 			);
@@ -418,12 +434,33 @@ class Chip_Woocommerce_API {
 	}
 
 	/**
+	 * Redact a value before dumping it with wc_print_r() for the debug log.
+	 *
+	 * Arrays (including nested FPX arrays) are redacted before printing so
+	 * multiline values and array-valued fields cannot leak past the first line.
+	 *
+	 * @param mixed $data Value to log.
+	 * @return string Redacted dump.
+	 */
+	private function redact_for_log( $data ) {
+		if ( is_array( $data ) ) {
+			$data = $this->redact_array( $data );
+		}
+
+		return $this->redact_sensitive( wc_print_r( $data, true ) );
+	}
+
+	/**
 	 * Recursively redact sensitive keys in a decoded JSON array.
 	 *
-	 * @param array $data Decoded data.
-	 * @return array
+	 * @param mixed $data Decoded data.
+	 * @return mixed
 	 */
 	private function redact_array( $data ) {
+		if ( ! is_array( $data ) ) {
+			return $data;
+		}
+
 		$keys = array_map( 'strtolower', $this->sensitive_keys() );
 
 		foreach ( $data as $key => $value ) {
@@ -460,6 +497,16 @@ class Chip_Woocommerce_API {
 			'shipping_city',
 			'personal_code',
 			'bank_account',
+			// FPX attempt data carries the account holder's name, id and bank
+			// account beside the generic client fields, so it needs its own
+			// keys here; otherwise they reach the debug log beside a redacted
+			// client block.
+			'fpx_buyerName',
+			'fpx_buyerEmail',
+			'fpx_buyerId',
+			'fpx_buyerIban',
+			// Free-text customer note attached to the purchase.
+			'notes',
 		);
 	}
 
@@ -478,7 +525,7 @@ class Chip_Woocommerce_API {
 		$error_text = 'ERROR: ' . $this->redact_sensitive( (string) $error_text ) . ';';
 
 		if ( $error_data ) {
-			$data        = is_string( $error_data ) ? $error_data : wc_print_r( $error_data, true );
+			$data        = is_string( $error_data ) ? $error_data : wc_print_r( $this->redact_array( $error_data ), true );
 			$error_text .= ' ERROR DATA: ' . $this->redact_sensitive( $data ) . ';';
 		}
 
