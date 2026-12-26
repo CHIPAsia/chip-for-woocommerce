@@ -4995,6 +4995,11 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Callback from external payment gateway, verified via X-Signature.
 		$subscription_id = intval( $_GET['id'] );
 		$payment_id      = WC()->session->get( 'chip_payment_method_change_' . $subscription_id );
+		// Keep the purchase id the session actually started. In the signed
+		// branch below $payment_id is replaced by the id from the request
+		// body; passing that back to the purchase-binding check would compare
+		// the payment with itself and always pass.
+		$session_payment_id = is_scalar( $payment_id ) ? (string) $payment_id : '';
 
 		if ( ! wcs_is_subscription( $subscription_id ) ) {
 			// Unsigned: a browser. Answer it like the "no payment" branch
@@ -5057,7 +5062,7 @@ class Chip_Woocommerce_Gateway extends WC_Payment_Gateway {
 			);
 		}
 
-		$purchase_check = $this->validate_payment_method_change_purchase( $payment, $subscription_id, $payment_id );
+		$purchase_check = $this->validate_payment_method_change_purchase( $payment, $subscription_id, $session_payment_id );
 
 		if ( is_wp_error( $purchase_check ) ) {
 			$this->log_order_info( 'payment method change rejected: ' . $purchase_check->get_error_message(), $subscription );

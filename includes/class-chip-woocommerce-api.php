@@ -460,6 +460,16 @@ class Chip_Woocommerce_API {
 			'shipping_city',
 			'personal_code',
 			'bank_account',
+			// FPX attempt data carries the account holder's name, id and bank
+			// account beside the generic client fields, so it needs its own
+			// keys here; otherwise they reach the debug log beside a redacted
+			// client block.
+			'fpx_buyerName',
+			'fpx_buyerEmail',
+			'fpx_buyerId',
+			'fpx_buyerIban',
+			// Free-text customer note attached to the purchase.
+			'notes',
 		);
 	}
 

@@ -249,6 +249,36 @@ class SecurityAuditFollowupTest extends GatewayTestCase {
 	}
 
 	/**
+	 * FPX attempt data carries its own buyer identifiers beside the generic
+	 * client fields; they must be redacted too.
+	 */
+	public function test_fpx_buyer_pii_is_redacted() {
+		$api = new Chip_Woocommerce_API( 'secret', 'brand', $this->createMock( 'Chip_Woocommerce_Logger' ), 'yes' );
+
+		$method = new ReflectionMethod( 'Chip_Woocommerce_API', 'redact_sensitive' );
+		$method->setAccessible( true );
+
+		$json = '{"transaction_data":{"attempts":[{"extra":{"fpx_buyerName":"Jane Doe",'
+			. '"fpx_buyerId":"900101-01-1234","fpx_buyerIban":"1234567890",'
+			. '"fpx_buyerEmail":"jane@example.com","fpx_buyerBankBranch":"Maybank"}}]}}';
+
+		$out = $method->invoke( $api, $json );
+
+		$this->assertStringNotContainsString( 'Jane Doe', $out );
+		$this->assertStringNotContainsString( '900101', $out );
+		$this->assertStringNotContainsString( '1234567890', $out );
+		$this->assertStringNotContainsString( 'jane@example.com', $out );
+		$this->assertStringContainsString( 'Maybank', $out );
+
+		$text = "[fpx_buyerName] => Jane Doe\n[fpx_buyerIban] => 1234567890\n[fpx_buyerBankBranch] => Maybank";
+		$out  = $method->invoke( $api, $text );
+
+		$this->assertStringNotContainsString( 'Jane Doe', $out );
+		$this->assertStringNotContainsString( '1234567890', $out );
+		$this->assertStringContainsString( 'Maybank', $out );
+	}
+
+	/**
 	 * The three browser redirects carry the order key; the server-to-server
 	 * callback does not.
 	 */

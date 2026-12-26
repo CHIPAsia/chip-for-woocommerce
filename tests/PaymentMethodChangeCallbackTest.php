@@ -122,6 +122,32 @@ class Chip_Test_Pmc_Gateway extends Chip_Woocommerce_Gateway {
 }
 
 /**
+ * Gateway that records the arguments of the purchase-binding check.
+ */
+class Chip_Test_Pmc_Binding_Gateway extends Chip_Test_Pmc_Gateway {
+
+	/** @var array Captured arguments. */
+	public $captured = array();
+
+	/**
+	 * Record the arguments and reject the purchase.
+	 *
+	 * @param array  $payment            Decoded purchase payload.
+	 * @param int    $subscription_id    Subscription id.
+	 * @param string $session_payment_id Session purchase id.
+	 * @return WP_Error
+	 */
+	public function validate_payment_method_change_purchase( $payment, $subscription_id, $session_payment_id = '' ) {
+		$this->captured = array(
+			'payment_id'         => isset( $payment['id'] ) ? (string) $payment['id'] : '',
+			'session_payment_id' => (string) $session_payment_id,
+		);
+
+		return new WP_Error( 'chip_callback_payment_mismatch', 'Rejected for the test.' );
+	}
+}
+
+/**
  * Payment-method-change callback test case.
  */
 class PaymentMethodChangeCallbackTest extends PHPUnit\Framework\TestCase {
@@ -205,6 +231,69 @@ class PaymentMethodChangeCallbackTest extends PHPUnit\Framework\TestCase {
 		}
 
 		$this->gateway()->handle_payment_method_change();
+	}
+
+	/**
+	 * Sign a purchase body and deliver it.
+	 *
+	 * @param array $payment Purchase payload.
+	 * @return void
+	 */
+	private function deliverSigned( array $payment ) {
+		$key     = openssl_pkey_new(
+			array(
+				'private_key_bits' => 2048,
+				'private_key_type' => OPENSSL_KEYTYPE_RSA,
+			)
+		);
+		$details = openssl_pkey_get_details( $key );
+
+		$GLOBALS['__chip_test_public_pem'] = $details['key'];
+
+		$reflection = new ReflectionClass( 'Chip_Test_Pmc_Binding_Gateway' );
+		$gateway    = $reflection->newInstanceWithoutConstructor();
+		foreach ( array(
+			'id'                => 'wc_gateway_chip',
+			'cancel_order_flow' => '',
+			'debug'             => '',
+		) as $name => $value ) {
+			$prop = new ReflectionProperty( 'Chip_Woocommerce_Gateway', $name );
+			$prop->setValue( $gateway, $value );
+		}
+
+		$body                  = wp_json_encode( $payment );
+		$gateway->callback_body = $body;
+
+		openssl_sign( $body, $raw, $key, OPENSSL_ALGO_SHA256 );
+		$_SERVER['HTTP_X_SIGNATURE'] = base64_encode( $raw ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
+
+		try {
+			$gateway->handle_payment_method_change();
+		} catch ( Chip_Test_WpDie_Exception $e ) {
+			// Expected: the binding check rejects the purchase.
+		}
+
+		$this->assertSame( 'purchase-from-body', $gateway->captured['payment_id'] );
+		$this->assertSame( '', $gateway->captured['session_payment_id'] );
+	}
+
+	/**
+	 * The binding check must receive the purchase id the session started, not
+	 * the id from the signed body (which would compare the payment with
+	 * itself and always pass).
+	 *
+	 * @return void
+	 */
+	public function test_signed_purchase_is_checked_against_session_not_body_id() {
+		$GLOBALS['__chip_test_is_subscription'] = true;
+
+		$this->deliverSigned(
+			array(
+				'id'        => 'purchase-from-body',
+				'status'    => 'preauthorized',
+				'reference' => (string) self::ID,
+			)
+		);
 	}
 
 	/**
